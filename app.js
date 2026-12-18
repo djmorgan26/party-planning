@@ -136,6 +136,7 @@ function render() {
   app.innerHTML = VIEWS[r]();
   onScroll();
   if (r === "ideas") buildPins();
+  if (r === "home") drawMap();
 }
 function onScroll() { const n = $(".navbar"); if (n) n.classList.toggle("scrolled", scrollY > 36); }
 addEventListener("scroll", onScroll, { passive: true });
@@ -178,10 +179,10 @@ function home() {
       <div class="facts">
         ${D ? `<span>${D.toLocaleDateString("en-US", { weekday: "long", month: "long", day: "numeric" })}${e.start_time ? ` at ${fmtTime(e.start_time)}` : ""}</span>` : `<button class="add-inline" data-act="details">Add the date</button>`}
         ${D && !e.start_time ? `<button class="add-inline" data-act="details">Add a start time</button>` : ""}
-        ${e.venue ? `<span>${esc(e.venue)}</span>` : `<button class="add-inline" data-act="details">Add the venue</button>`}
+        ${e.venue ? `<button class="venue-line" data-act="venue"><b>${esc(e.venue)}</b>${e.venue_address ? `<span>${esc(e.venue_address)}</span>` : ""}</button>` : `<button class="add-inline" data-act="venue">Add the venue</button>`}
       </div>
     </div>
-  </section>`;
+  </section>${mapCard()}`;
   const stats = `<div class="stats">
     <a class="stat" href="#guests" style="color:inherit;text-decoration:none"><b>${yes}</b><span>coming</span><div class="meter"><i style="width:${yes / g.length * 100}%;background:var(--sage)"></i><i style="width:${no / g.length * 100}%;background:#D9CDD1"></i></div></a>
     <a class="stat" href="#checklist" style="color:inherit;text-decoration:none"><b>${done}/${its.length}</b><span>done</span><div class="meter"><i style="width:${pct * 100}%;background:var(--rose)"></i></div></a>
@@ -193,6 +194,87 @@ function home() {
     group("Still needs someone", (open.map(i => itemCell(i, { store: false })).join("") + helpActs.map(a => `<li class="cell"><div class="main"><span class="t">Help with ${esc(a.title)}</span><span class="s"><span>${esc(a.timing || "")}</span></span></div>${me ? `<button class="claim" data-act="help" data-id="${a.id}">I'll help</button>` : ""}</li>`).join("")) || emptyCell("Everything's covered", "Every item to bring has an owner.")) +
     group("Recent activity", S.log.length ? S.log.slice(0, 6).map(a => `<li class="cell"><span class="main"><span class="t" style="font-size:15px">${a.actor ? `<b style="font-weight:600">${esc(a.actor)}</b> ` : ""}${esc(a.text)}</span></span><span class="v" style="font-size:14px">${ago(a.created_at)}</span></li>`).join("") : emptyCell("Nothing yet", "Changes people make show up here.")) + `</div></div>`
   );
+}
+/* ---------- Venue: free OpenStreetMap search (Photon) and map tiles (CARTO) ---------- */
+const hasSpot = () => S.event && S.event.venue_lat != null && S.event.venue_lng != null;
+function mapLinks(e) {
+  const q = encodeURIComponent([e.venue, e.venue_address].filter(Boolean).join(", "));
+  return {
+    apple: `https://maps.apple.com/?q=${encodeURIComponent(e.venue || "Venue")}&ll=${e.venue_lat},${e.venue_lng}`,
+    google: `https://www.google.com/maps/search/?api=1&query=${q || `${e.venue_lat},${e.venue_lng}`}`
+  };
+}
+function mapCard() {
+  if (!hasSpot()) return "";
+  const l = mapLinks(S.event);
+  return `<section class="mapcard"><div id="map" role="img" aria-label="Map of ${esc(S.event.venue)}"></div>
+    <div class="mapbtns"><a href="${esc(l.apple)}" target="_blank" rel="noopener">Apple Maps</a><a href="${esc(l.google)}" target="_blank" rel="noopener">Google Maps</a></div></section>`;
+}
+let leafletLoading = null;
+function loadLeaflet() {
+  if (window.L) return Promise.resolve();
+  if (leafletLoading) return leafletLoading;
+  leafletLoading = new Promise((res, rej) => {
+    const css = document.createElement("link"); css.rel = "stylesheet"; css.href = "https://unpkg.com/leaflet@1.9.4/dist/leaflet.css"; document.head.appendChild(css);
+    const s = document.createElement("script"); s.src = "https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"; s.onload = res; s.onerror = rej; document.head.appendChild(s);
+  });
+  return leafletLoading;
+}
+async function drawMap() {
+  const el = $("#map"); if (!el || !hasSpot()) return;
+  try { await loadLeaflet(); } catch { el.innerHTML = '<p class="empty">Map unavailable right now.</p>'; return; }
+  if (!document.body.contains(el)) return;
+  const ll = [S.event.venue_lat, S.event.venue_lng];
+  const map = L.map(el, { zoomControl: false, attributionControl: true, scrollWheelZoom: false, dragging: !matchMedia("(pointer:coarse)").matches }).setView(ll, 15);
+  L.tileLayer("https://{s}.basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}{r}.png", { maxZoom: 19, attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> &copy; <a href="https://carto.com/attributions">CARTO</a>' }).addTo(map);
+  L.marker(ll, { icon: L.divIcon({ className: "pin", html: "<span></span>", iconSize: [28, 28], iconAnchor: [14, 28] }) }).addTo(map);
+}
+let venueResults = [], venueTimer = null, nearMe = null;
+function placeLabel(p) {
+  const a = p.properties || {};
+  const street = [a.housenumber, a.street].filter(Boolean).join(" ");
+  const name = a.name || street || a.city || "Unnamed place";
+  const addr = [a.name ? street : "", a.city || a.county, a.state].filter(Boolean).join(", ");
+  return { name, addr, lat: p.geometry.coordinates[1], lng: p.geometry.coordinates[0] };
+}
+async function searchPlaces(q) {
+  const u = new URL("https://photon.komoot.io/api/");
+  u.searchParams.set("q", q); u.searchParams.set("limit", "6"); u.searchParams.set("lang", "en");
+  const bias = nearMe || (hasSpot() ? { lat: S.event.venue_lat, lng: S.event.venue_lng } : null);
+  if (bias) { u.searchParams.set("lat", bias.lat); u.searchParams.set("lon", bias.lng); }
+  const r = await fetch(u); if (!r.ok) throw new Error("search failed");
+  return (await r.json()).features.map(placeLabel);
+}
+function venueSheet() {
+  const e = S.event;
+  openSheet("Venue",
+    `<label class="search" style="margin:4px 0 10px">${svg(I.search).replace("<svg", '<svg width="18" height="18"')}<input id="vq" type="search" placeholder="Search a place or address" value="${esc(e.venue || "")}" autocomplete="off" aria-label="Search places"></label>
+     <div class="chips" style="margin-bottom:12px"><button type="button" data-act="nearme" aria-pressed="${!!nearMe}">Near me</button></div>
+     <section class="group"><ul class="cells" id="vlist"><li class="empty">Type a venue name, like a restaurant or a park, or an address.</li></ul><p class="foot">Search by OpenStreetMap. For a private home, type the address.</p></section>
+     ${e.venue ? `<button type="button" class="btn danger" data-act="venueclear">Remove venue</button>` : ""}`, {});
+  const q = $("#vq"); if (q.value) runVenueSearch(q.value);
+}
+function runVenueSearch(q) {
+  clearTimeout(venueTimer);
+  const list = $("#vlist"); if (!list) return;
+  q = q.trim();
+  if (q.length < 3) { list.innerHTML = '<li class="empty">Type a venue name, like a restaurant or a park, or an address.</li>'; return; }
+  venueTimer = setTimeout(async () => {
+    list.innerHTML = '<li class="empty">Searching…</li>';
+    let res = [];
+    try { res = await searchPlaces(q); } catch { list.innerHTML = `<li class="empty"><b>Search isn't responding</b>You can still save it as typed.</li>` + typedRow(q); return; }
+    if ($("#vq")?.value.trim() !== q) return;
+    venueResults = res;
+    list.innerHTML = res.map((p, i) => `<li><button type="button" class="cell tap" data-act="pickvenue" data-v="${i}"><span class="main"><span class="t">${esc(p.name)}</span><span class="s"><span>${esc(p.addr)}</span></span></span></button></li>`).join("") + typedRow(q);
+  }, 350);
+}
+const typedRow = q => `<li><button type="button" class="cell tap" data-act="venuetyped" data-v="${esc(q)}"><span class="main"><span class="t">Use “${esc(q)}”</span><span class="s"><span>Save as typed, without a map</span></span></span></button></li>`;
+async function saveVenue(v) {
+  closeSheet();
+  if (await updateEvent({ venue: v.name, venue_address: v.addr || null, venue_lat: v.lat ?? null, venue_lng: v.lng ?? null })) {
+    toast(v.name ? "Venue saved" : "Venue removed");
+    if (v.name) log(`set the venue to ${v.name}`);
+  }
 }
 function ago(ts) {
   const s = (Date.now() - new Date(ts)) / 1000;
@@ -452,12 +534,12 @@ function detailsSheet() {
   const e = S.event;
   openSheet("Event details",
     box(fld("Name", "name", e.name, "required") + fld("Type", "kind", e.kind, 'placeholder="Baby shower"') + fld("For", "honoree", e.honoree, 'placeholder="Optional"')) +
-    box(fld("Date", "event_date", e.event_date, 'type="date"') + fld("Start time", "start_time", e.start_time ? e.start_time.slice(0, 5) : "", 'type="time"') + fld("Venue", "venue", e.venue, 'placeholder="Not set yet"')) +
+    box(fld("Date", "event_date", e.event_date, 'type="date"') + fld("Start time", "start_time", e.start_time ? e.start_time.slice(0, 5) : "", 'type="time"') + `<button type="button" class="field" data-act="venue" style="width:100%"><label style="text-align:left">Venue</label><span style="flex:1;text-align:right;color:var(--mute);white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${esc(e.venue || "Not set yet")}</span>${chev}</button>`) +
     box(fld("Budget", "budget", e.budget_cents != null ? (e.budget_cents / 100).toFixed(0) : "", 'inputmode="decimal" placeholder="Optional"')),
     {
       onDone: async fd => {
         const name = clean(fd.get("name")); if (!name) { toast("The party needs a name."); return false; }
-        return updateEvent({ name, kind: clean(fd.get("kind")) || "Party", honoree: clean(fd.get("honoree")), event_date: clean(fd.get("event_date")), start_time: clean(fd.get("start_time")), venue: clean(fd.get("venue")), budget_cents: toCents(fd.get("budget")) });
+        return updateEvent({ name, kind: clean(fd.get("kind")) || "Party", honoree: clean(fd.get("honoree")), event_date: clean(fd.get("event_date")), start_time: clean(fd.get("start_time")), budget_cents: toCents(fd.get("budget")) });
       }
     });
 }
@@ -548,6 +630,16 @@ document.addEventListener("click", async ev => {
     case "copylink": try { await navigator.clipboard.writeText($("#f-link").value); toast("Link copied"); } catch { $("#f-link").select(); toast("Select the link and copy it"); } break;
     case "sharelink": try { await navigator.share({ title: S.event.name, text: `Help plan ${S.event.name}`, url: $("#f-link").value }); } catch {} break;
     case "delhelper": await remove("helpers", id); shareSheet(); break;
+    case "venue": venueSheet(); break;
+    case "pickvenue": { const p = venueResults[+v]; if (p) saveVenue(p); break; }
+    case "venuetyped": saveVenue({ name: v, addr: null, lat: null, lng: null }); break;
+    case "venueclear": saveVenue({ name: null, addr: null, lat: null, lng: null }); break;
+    case "nearme": {
+      if (nearMe) { nearMe = null; b.setAttribute("aria-pressed", "false"); runVenueSearch($("#vq").value); break; }
+      if (!navigator.geolocation) { toast("Location isn't available here"); break; }
+      navigator.geolocation.getCurrentPosition(pos => { nearMe = { lat: pos.coords.latitude, lng: pos.coords.longitude }; b.setAttribute("aria-pressed", "true"); runVenueSearch($("#vq").value); }, () => toast("Location permission was declined"), { timeout: 8000, maximumAge: 600000 });
+      break;
+    }
     case "parties": partiesSheet(); break;
     case "newparty": newPartySheet(); break;
     case "goparty": closeSheet(); if (!S.event || S.event.code !== v) go(v); break;
@@ -556,6 +648,7 @@ document.addEventListener("click", async ev => {
 });
 document.addEventListener("input", ev => {
   if (ev.target.id === "gq") { ui.gq = ev.target.value; const l = $("#glist"); if (l) l.innerHTML = guestCells(); }
+  if (ev.target.id === "vq") runVenueSearch(ev.target.value);
 });
 document.addEventListener("keydown", ev => { if (ev.key === "Escape" && !$("#sheet").hidden) closeSheet(); });
 addEventListener("hashchange", () => { render(); scrollTo(0, 0); });
