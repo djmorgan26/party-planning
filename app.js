@@ -85,12 +85,17 @@ function dueOf(w) {
   const r = new Date(y, mo, day); return r > D ? D : r;
 }
 const short = d => d.toLocaleDateString("en-US", { month: "short", day: "numeric" });
-function whenText(w) {
-  if (!w) return "";
-  const d = dueOf(w); if (!d) return esc(w);
+// An item is due on its exact date if it has one, otherwise on its loose timing ("Mid Feb", "Night before").
+const localDate = d => { const [y, m, dd] = d.split("-").map(Number); return new Date(y, m - 1, dd); };
+function itemDue(i) { return i.due_date ? localDate(i.due_date) : dueOf(i.timing); }
+function whenText(i) {
+  if (!i.timing && !i.due_date) return "";
+  const d = itemDue(i);
+  const label = i.due_date ? d.toLocaleDateString("en-US", { weekday: "short", month: "short", day: "numeric" }) + (i.due_time ? ` at ${fmtTime(i.due_time)}` : "") : esc(i.timing);
+  if (!d) return label;
   const n = Math.round((d - today()) / MS);
   const rel = n < 0 ? "past due" : n === 0 ? "today" : n === 1 ? "tomorrow" : n <= 14 ? `in ${n} days` : "";
-  return `${esc(w)}, ${short(d)}${rel ? ` <span class="soon">${rel}</span>` : ""}`;
+  return `${label}${i.due_date ? "" : `, ${short(d)}`}${rel ? ` <span class="soon">${rel}</span>` : ""}`;
 }
 function fmtTime(t) { if (!t) return ""; const [h, m] = t.split(":").map(Number); return new Date(2000, 0, 1, h, m).toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit" }); }
 
@@ -146,7 +151,7 @@ const helperName = n => n || "";
 function itemCell(i, opts = {}) {
   const sub = [];
   sub.push(i.assignee ? `<span class="who">${esc(i.assignee)}</span>` : `<span class="open">Unclaimed</span>`);
-  if (i.timing) sub.push(`<span>${whenText(i.timing)}</span>`);
+  if (i.timing || i.due_date) sub.push(`<span>${whenText(i)}</span>`);
   if (opts.store !== false && i.store) sub.push(`<span>${esc(i.store)}</span>`);
   if (i.cost_cents != null) sub.push(`<span>${money(i.cost_cents)}</span>`);
   return `<li class="cell${i.done ? " done" : ""}">
@@ -162,7 +167,7 @@ function home() {
   const days = D ? Math.round((D - today()) / MS) : null;
   const g = S.guests, yes = g.filter(x => x.rsvp === "Yes").length, no = g.filter(x => x.rsvp === "No").length;
   const spent = S.exp.reduce((s, e) => s + e.cost_cents, 0) + S.menu.reduce((s, m) => s + (m.price_cents || 0), 0);
-  const up = its.filter(i => !i.done && dueOf(i.timing)).sort((a, b) => dueOf(a.timing) - dueOf(b.timing)).slice(0, 5);
+  const up = its.filter(i => !i.done && itemDue(i)).sort((a, b) => itemDue(a) - itemDue(b)).slice(0, 5);
   const mine = me ? its.filter(i => i.assignee === me && !i.done) : [];
   const open = its.filter(i => !i.assignee && !i.done && i.list === "bring");
   const helpActs = S.acts.filter(a => a.needs_helper && !a.helper);
@@ -324,15 +329,56 @@ function menu() {
   }).join("") : group("", emptyCell("No menu yet", "Tap + to add food and drinks.")), { left: back, right: addBtn("addmenu") });
 }
 
+/* ---------- Activities ---------- */
+const partyNoun = () => /shower/i.test(S.event?.kind || "") ? "shower" : "party";
+const PHASES = () => { const n = partyNoun(); return [
+  { k: "night", label: "Night before", re: /night before/i, c: "#8E7CC3" },
+  { k: "morning", label: "Morning of", re: /morning of/i, c: "#E3A63C" },
+  { k: "begin", label: `Beginning of ${n}`, re: /beginning|start|arriv/i, c: "#EE8E62" },
+  { k: "during", label: `During ${n}`, re: /during|middle/i, c: "#E0607E" },
+  { k: "end", label: `End of ${n}`, re: /\bend\b|closing|wrap/i, c: "#A65A94" }]; };
+const phaseOf = timing => PHASES().find(p => p.re.test(timing || "")) || null;
+const ACT_ART = [
+  [/raffle|ticket|diaper|stock/i, '<path d="M8 17h32v5a3 3 0 0 0 0 6v5H8v-5a3 3 0 0 0 0-6z" transform="rotate(-8 24 25)"/><path d="M20 15l2 20" transform="rotate(-8 24 25)" stroke-dasharray="2 3"/>'],
+  [/prize|gift|present/i, '<rect x="9" y="22" width="30" height="20" rx="2"/><rect x="6" y="15" width="36" height="8" rx="2"/><path d="M24 15v27M24 15c-4-7-12-7-11-1 1 4 7 2 11 1zm0 0c4-7 12-7 11-1-1 4-7 2-11 1z"/>'],
+  [/photo|polaroid|camera|wisdom|guest book|video/i, '<rect x="7" y="15" width="34" height="25" rx="4"/><circle cx="24" cy="28" r="7"/><path d="M17 15l3-5h8l3 5M34 20h2"/>'],
+  [/grow|seed|plant|flower|garden/i, '<path d="M13 30h22l-3 13H16z"/><path d="M11 30h26"/><path d="M24 30V18m0 0c-1-6-7-9-12-8 0 6 6 9 12 8zm0 4c1-5 6-8 11-7 0 5-5 8-11 7z"/>'],
+  [/game|bingo|guess|quiz|trivia/i, '<rect x="9" y="9" width="30" height="30" rx="5"/><circle cx="17" cy="17" r="2"/><circle cx="31" cy="31" r="2"/><circle cx="24" cy="24" r="2"/><circle cx="31" cy="17" r="2"/><circle cx="17" cy="31" r="2"/>'],
+  [/food|cake|cookie|treat|drink|bar/i, '<path d="M10 40h28V26H10z"/><path d="M10 31c4 3 7-3 10 0s7 3 10 0 6-3 8 0M24 26v-8m0-4v-2"/>']];
+const actArt = (a, c) => { const hit = ACT_ART.find(([re]) => re.test(`${a.title} ${(a.tags || []).join(" ")} ${a.description || ""}`));
+  return `<svg class="actart" viewBox="0 0 48 48" aria-hidden="true" fill="none" stroke="${c}" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">${hit ? hit[1] : '<path d="M24 8l3.5 9.5L37 21l-9.5 3.5L24 34l-3.5-9.5L11 21l9.5-3.5z"/><path d="M37 32l1.2 3 3 1.2-3 1.2L37 40l-1.2-2.6-3-1.2 3-1.2z"/>'}</svg>`; };
+const person = '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><circle cx="9" cy="8" r="3.5"/><path d="M2.5 20c.8-3.6 3.4-5.5 6.5-5.5s5.7 1.9 6.5 5.5M16 4.8a3.5 3.5 0 0 1 0 6.4M18.5 14.8c1.6.9 2.6 2.6 3 5.2"/></svg>';
+
+function actCard(a) {
+  const p = phaseOf(a.timing), c = p ? p.c : "#B08AA0";
+  const foot = a.helper ? `<div class="actfoot">${person}<span>${esc(a.helper)} is helping</span></div>`
+    : a.needs_helper ? `<div class="actfoot need">${person}<span>Needs a helper</span><button class="claim" data-act="help" data-id="${a.id}">I'll help</button></div>`
+    : `<div class="actfoot">${person}<span>No helper needed</span></div>`;
+  return `<article class="actcard" style="--c:${c}">
+    <button class="acttop" data-act="act" data-id="${a.id}" aria-label="Edit ${esc(a.title)}">
+      <span class="actband">${a.timing ? `<span class="phase">${esc(a.timing)}</span>` : `<span class="phase">No time set</span>`}${actArt(a, c)}</span>
+      <span class="actbody"><span class="acttitle">${esc(a.title)}</span>${a.description ? `<span class="actdesc">${esc(a.description)}</span>` : ""}
+      ${(a.tags || []).length ? `<span class="tags">${a.tags.map(t => `<span>${esc(t)}</span>`).join("")}</span>` : ""}</span>
+    </button>${foot}</article>`;
+}
+
+function orderOfDay() {
+  const phases = PHASES().map(p => ({ ...p, items: [], acts: [] }));
+  const extra = [];
+  S.items.forEach(i => { const p = phaseOf(i.timing); if (p && (p.k === "night" || p.k === "morning")) phases.find(x => x.k === p.k).items.push(i); });
+  S.acts.forEach(a => { const p = phaseOf(a.timing); if (p) phases.find(x => x.k === p.k).acts.push(a); else extra.push(a); });
+  if (extra.length) phases.splice(4, 0, { k: "other", label: "Anytime", c: "#B08AA0", items: [], acts: extra });
+  const shown = phases.filter(p => p.items.length || p.acts.length);
+  if (!shown.length) return "";
+  return `<aside class="oday"><h2>Order of the day</h2><ol>${shown.map(p => `<li style="--c:${p.c}"><span class="phase">${esc(p.label)}</span>
+    ${p.items.length ? `<ul class="otasks">${p.items.map(i => `<li><button class="otick" data-act="tick" data-id="${i.id}" aria-pressed="${!!i.done}"><span class="obox">${i.done ? svg(I.check, 3).replace("<svg", '<svg width="11" height="11"') : ""}</span><span>${esc(i.title)}</span></button></li>`).join("")}</ul>` : ""}
+    ${p.acts.map(a => `<button class="oact" data-act="act" data-id="${a.id}">${esc(a.title)}</button>`).join("")}</li>`).join("")}</ol></aside>`;
+}
+
 function activities() {
-  const night = S.items.filter(i => (i.timing || "").toLowerCase().includes("night before")).map(i => i.title);
-  const flow = [["Night before", night.join(", ")], ["Morning of", S.items.filter(i => (i.timing || "").toLowerCase().includes("morning of")).map(i => i.title).join(", ")]]
-    .concat(S.acts.map(a => [a.timing || "During the party", a.title])).filter(f => f[1]);
-  return page("Activities", (S.acts.length ? S.acts.map(a => `<section class="group"><ul class="cells">
-    <li><button class="cell tap" data-act="act" data-id="${a.id}"><span class="main"><span class="s"><span class="soon">${esc(a.timing || "")}</span></span><span class="t" style="font-weight:600">${esc(a.title)}</span><span class="desc">${esc(a.description || "")}</span></span></button></li>
-    ${a.helper ? `<li class="cell"><span class="main"><span class="s">Helper</span><span class="t">${esc(a.helper)}</span></span></li>` : a.needs_helper ? `<li class="cell"><span class="main"><span class="t open">Needs a helper</span></span>${me ? `<button class="claim" data-act="help" data-id="${a.id}">I'll help</button>` : ""}</li>` : ""}
-  </ul></section>`).join("") : group("", emptyCell("No activities yet", "Tap + to add a game or station."))) +
-  group("Order of the day", `<li><ol class="flow">${flow.map(f => `<li><span><b style="font-weight:600">${esc(f[0])}</b><br><span style="color:var(--mute);font-size:15px">${esc(f[1])}</span></span></li>`).join("")}</ol></li>`, evDate() && S.event.start_time ? "" : "Exact times appear once there's a start time."), { left: back, right: addBtn("addact") });
+  const order = { night: 0, morning: 1, begin: 2, during: 3, end: 5 };
+  const acts = [...S.acts].sort((x, y) => (order[phaseOf(x.timing)?.k] ?? 4) - (order[phaseOf(y.timing)?.k] ?? 4));
+  return page("Activities", `<div class="actlayout">${orderOfDay()}<div class="actgrid">${acts.length ? acts.map(actCard).join("") : group("", emptyCell("No activities yet", "Tap + to add a game or station."))}</div></div>`, { left: back, right: addBtn("addact") });
 }
 
 const isBoard = u => /^https:\/\/([a-z]+\.)?pinterest\.[a-z.]+\/[^/?#]+\/[^/?#]+\/?/.test(u) && !/\/pin\//.test(u);
@@ -497,6 +543,8 @@ async function insert(key, row) {
   if (key === "items") log(`added ${data.title}`);
   if (key === "exp") log(`logged ${money(data.cost_cents)} for ${data.item}`);
   if (key === "guests") log(`added ${data.first_name} to the guest list`);
+  if (key === "acts") log(`added the activity ${data.title}`);
+  if (key === "menu") log(`added ${data.name} to the menu`);
   return true;
 }
 async function remove(key, id) {
@@ -516,13 +564,73 @@ async function updateEvent(patch) {
 }
 
 /* ---------- Sheet builders ---------- */
+const LIST_NAMES = [["buy", "To buy"], ["do", "To do"], ["bring", "To bring"]];
+function sectionOptions(list, current) {
+  const mine = [...new Set(S.items.filter(x => x.list === list && x.category).map(x => x.category))];
+  const others = [...new Set(S.items.filter(x => x.list !== list && x.category && !mine.includes(x.category)).map(x => x.category))];
+  if (current && !mine.includes(current) && !others.includes(current)) mine.unshift(current);
+  const opt = (v, t, sel) => `<option value="${esc(v)}"${sel ? " selected" : ""}>${esc(t)}</option>`;
+  return opt("", "No section", !current) + mine.map(c => opt(c, c, c === current)).join("") +
+    (others.length ? `<optgroup label="From other lists">${others.map(c => opt(c, c, c === current)).join("")}</optgroup>` : "") + opt("__new", "New section…", false);
+}
+function monthOptions() {
+  const D = evDate(), t = today(), out = [];
+  // months from now until the party (or the next 6 months if there is no upcoming party date)
+  const end = D && D >= t ? new Date(D.getFullYear(), D.getMonth(), 1) : new Date(t.getFullYear(), t.getMonth() + 5, 1);
+  for (let m = new Date(t.getFullYear(), t.getMonth(), 1); m <= end && out.length < 36; m = new Date(m.getFullYear(), m.getMonth() + 1, 1)) {
+    const mon = m.toLocaleDateString("en-US", { month: "short" });
+    ["Early", "Mid", "Late"].forEach(p => { const label = `${p} ${mon}`, d = dueOf(label); if (!d || d >= t) out.push(label); });
+  }
+  return out;
+}
+const WHEN_CHIPS = () => (evDate() ? ["Week before", "Night before", "Morning of", "Day of"] : []);
+function whenMode(i) {
+  const t = i.timing || "";
+  return i.due_date ? "__date" : t;
+}
+function whenField(i) {
+  const chips = WHEN_CHIPS(), months = monthOptions(), t = i.timing || "", mode = whenMode(i);
+  const opt = (v, label) => `<option value="${esc(v)}"${v === mode ? " selected" : ""}>${esc(label)}</option>`;
+  const custom = t && !i.due_date && !chips.includes(t) && !months.includes(t);
+  return `<div class="field"><label for="f-when">When</label><select id="f-when" name="timing">${opt("", "No date")}${custom ? opt(t, t) : ""}
+      ${chips.length ? `<optgroup label="Around the party">${chips.map(c => opt(c, c)).join("")}</optgroup>` : ""}
+      <optgroup label="Pick">${opt("__date", "On a date…")}</optgroup>
+      ${months.length ? `<optgroup label="Sometime in">${months.map(m => opt(m, m)).join("")}</optgroup>` : ""}</select></div>
+    <div class="field dt" id="whendate"${mode === "__date" ? "" : " hidden"}><label for="f-due_date">Date</label><input type="date" name="due_date" id="f-due_date" value="${esc(i.due_date || "")}"></div>
+    <div class="field dt" id="whentime"${mode === "__date" ? "" : " hidden"}><label for="f-due_time">Time</label><input type="time" name="due_time" id="f-due_time" value="${esc(i.due_time ? i.due_time.slice(0, 5) : "")}"></div>`;
+}
+function whenHint(i) {
+  const d = i.due_date ? localDate(i.due_date) : dueOf(i.timing);
+  if (!i.due_date && !i.timing) return "";
+  if (!d) return evDate() ? "" : "Set the party date to turn this into a real date.";
+  return `Due ${d.toLocaleDateString("en-US", { weekday: "long", month: "long", day: "numeric" })}`;
+}
+function setWhen(mode) {
+  const w = $("#f-when"); if (!w) return;
+  if (mode != null) w.value = mode;
+  const isDate = w.value === "__date";
+  $("#whendate").hidden = !isDate; $("#whentime").hidden = !isDate;
+  if (isDate) { if (!$("#f-due_date").value) $("#f-due_date").value = isoLocal(evDate() && evDate() > today() ? new Date(Math.max(today(), evDate() - 7 * MS)) : today()); }
+  else { $("#f-due_date").value = ""; $("#f-due_time").value = ""; }
+  updateWhenHint();
+}
+const isoLocal = d => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+function updateWhenHint() {
+  const w = $("#f-when"), h = $("#whenhint"); if (!w || !h) return;
+  const isDate = w.value === "__date";
+  h.textContent = whenHint({ timing: isDate ? "" : w.value, due_date: isDate ? $("#f-due_date").value || null : null });
+}
 function itemSheet(i) {
-  const isNew = !i; i = i || { list: ui.list, category: "", title: "", assignee: ui.who === "mine" ? me : "", timing: "", store: "", link: "", cost_cents: null };
-  const cats = [...new Set(S.items.filter(x => x.category).map(x => x.category))];
+  const isNew = !i; i = i || { list: ui.list, category: "", title: "", assignee: ui.who === "mine" ? me : "", timing: "", due_date: null, due_time: null, store: "", link: "", cost_cents: null };
   openSheet(isNew ? "New item" : "Item",
     box(fld("Item", "title", i.title, 'required placeholder="What needs doing?"')) +
-    box(sel("List", "list", i.list, [["buy", "To buy"], ["do", "To do"], ["bring", "To bring"]]) + fld("Section", "category", i.category, 'list="cats" placeholder="Optional"') + `<datalist id="cats">${cats.map(c => `<option value="${esc(c)}">`).join("")}</datalist>` + sel("Who", "assignee", i.assignee || "", helperOpts()) + fld("When", "timing", i.timing, 'placeholder="Mid Feb, night before…"')) +
-    box(fld("Store", "store", i.store, 'placeholder="Optional"') + fld("Link", "link", i.link, 'type="url" inputmode="url" placeholder="https://"') + fld("Cost", "cost", i.cost_cents != null ? (i.cost_cents / 100).toFixed(2) : "", 'inputmode="decimal" placeholder="$0"')) +
+    box(sel("List", "list", i.list, LIST_NAMES) +
+      `<div class="field"><label for="f-category">Section</label><select id="f-category" name="category">${sectionOptions(i.list, i.category)}</select></div>
+       <div class="field" id="newcatrow" hidden><label for="f-newcat">New section</label><input id="f-newcat" name="newcat" placeholder="Like Decorations" autocomplete="off"></div>` +
+      sel("Who", "assignee", i.assignee || "", helperOpts())) +
+    `<section class="group"><div class="cells">${whenField(i)}</div><p class="foot" id="whenhint">${esc(whenHint(i))}</p></section>` +
+    `<section class="group" id="extras"${(i.store || i.link || i.cost_cents != null) ? "" : " hidden"}><div class="cells">${fld("Store", "store", i.store, 'placeholder="Optional"') + fld("Link", "link", i.link, 'type="url" inputmode="url" placeholder="https://"') + fld("Cost", "cost", i.cost_cents != null ? (i.cost_cents / 100).toFixed(2) : "", 'inputmode="decimal" placeholder="$0"')}</div></section>` +
+    ((i.store || i.link || i.cost_cents != null) ? "" : `<button type="button" class="morelink" data-act="showextras">Add a store, link or cost</button>`) +
     (i.link ? `<p style="margin:-14px 16px 22px"><a href="${esc(i.link)}" target="_blank" rel="noopener">Open link</a></p>` : ""),
     {
       onDone: async fd => {
@@ -530,7 +638,12 @@ function itemSheet(i) {
         const link = clean(fd.get("link"));
         if (link && !/^https:\/\//.test(link)) { toast("Links need to start with https://"); return false; }
         const cost = toCents(fd.get("cost")); if (clean(fd.get("cost")) && cost == null) { toast("Cost needs to be a number, like 12.50"); return false; }
-        const row = { title, list: fd.get("list"), category: clean(fd.get("category")), assignee: clean(fd.get("assignee")), timing: clean(fd.get("timing")), store: clean(fd.get("store")), link, cost_cents: cost };
+        let category = fd.get("category");
+        if (category === "__new") { category = clean(fd.get("newcat")); if (!category) { toast("Name the new section."); return false; } }
+        const isDate = fd.get("timing") === "__date";
+        const due_date = isDate ? clean(fd.get("due_date")) : null;
+        if (isDate && !due_date) { toast("Pick a date, or choose No date."); return false; }
+        const row = { title, list: fd.get("list"), category: clean(category), assignee: clean(fd.get("assignee")), timing: isDate ? null : clean(fd.get("timing")), due_date, due_time: due_date ? clean(fd.get("due_time")) : null, store: clean(fd.get("store")), link, cost_cents: cost };
         if (isNew) return insert("items", row);
         const ok = await update("items", i.id, row); if (ok) log(`edited ${row.title}`); return ok;
       },
@@ -572,15 +685,21 @@ function menuSheet(m) {
     });
 }
 function actSheet(a) {
-  const isNew = !a; a = a || { title: "", description: "", timing: "", helper: "", needs_helper: false };
+  const isNew = !a; a = a || { title: "", description: "", timing: "", helper: "", needs_helper: false, tags: [] };
+  const labels = PHASES().map(p => p.label), t = a.timing || "";
+  const whenOpts = [["", "No time set"]].concat(t && !labels.includes(t) ? [[t, t]] : [], labels.map(l => [l, l]));
   openSheet(isNew ? "New activity" : "Activity",
-    box(fld("Name", "title", a.title, "required") + fld("When", "timing", a.timing, 'placeholder="During the party"') + sel("Helper", "helper", a.helper || "", [["", "Nobody yet"]].concat(S.helpers.map(h => [h.name, h.name]))) + sel("Needs help", "needs_helper", a.needs_helper ? "1" : "", [["", "No"], ["1", "Yes"]])) +
-    box(area("Description", "description", a.description)),
+    box(fld("Name", "title", a.title, 'required placeholder="Pass the Prize"') + sel("When", "timing", t, whenOpts)) +
+    box(area("Description", "description", a.description, "What happens, and what to set up")) +
+    `<section class="group"><div class="cells">${fld("Tags", "tags", (a.tags || []).join(", "), 'placeholder="Ice breaker, All guests" autocomplete="off"')}</div><p class="foot">Separate tags with commas.</p></section>` +
+    box(sel("Helper", "helper", a.helper || "", [["", "Nobody yet"]].concat(S.helpers.map(h => [h.name, h.name]))) + sel("Needs help", "needs_helper", a.needs_helper ? "1" : "", [["", "No"], ["1", "Yes"]])),
     {
       onDone: async fd => {
         const title = clean(fd.get("title")); if (!title) { toast("Give it a name."); return false; }
-        const row = { title, timing: clean(fd.get("timing")), helper: clean(fd.get("helper")), needs_helper: fd.get("needs_helper") === "1", description: clean(fd.get("description")) };
-        return isNew ? insert("acts", row) : update("acts", a.id, row);
+        const tags = [...new Set(String(fd.get("tags") || "").split(",").map(x => x.trim()).filter(Boolean))].slice(0, 6);
+        const row = { title, timing: clean(fd.get("timing")), helper: clean(fd.get("helper")), needs_helper: fd.get("needs_helper") === "1", description: clean(fd.get("description")), tags };
+        if (isNew) return insert("acts", row);
+        const ok = await update("acts", a.id, row); if (ok) log(`edited ${row.title}`); return ok;
       },
       del: isNew ? null : { label: "Delete activity", run: () => remove("acts", a.id) }
     });
@@ -708,6 +827,7 @@ document.addEventListener("click", async ev => {
     }
     case "help": { if (!me) { whoSheet(true); break; } const a = find("acts", id); if (await update("acts", id, { helper: me })) { toast(`Thanks! You're helping with ${a.title}`); log(`is helping with ${a.title}`); } break; }
     case "item": itemSheet(find("items", id)); break;
+    case "showextras": { $("#extras").hidden = false; b.remove(); $("#f-store")?.focus(); break; }
     case "additem": itemSheet(null); break;
     case "list": ui.list = v; render(); break;
     case "who": ui.who = v; render(); break;
@@ -759,6 +879,13 @@ document.addEventListener("click", async ev => {
     case "goparty": closeSheet(); if (!S.event || S.event.code !== v) go(v); break;
     case "copycode": try { await navigator.clipboard.writeText(S.event.code); toast("Code copied"); } catch { toast(S.event.code); } break;
   }
+});
+document.addEventListener("change", ev => {
+  const t = ev.target;
+  if (t.id === "f-list") { const c = $("#f-category"); if (c) { c.innerHTML = sectionOptions(t.value, c.value === "__new" ? "" : c.value); $("#newcatrow").hidden = true; } }
+  if (t.id === "f-category") { $("#newcatrow").hidden = t.value !== "__new"; if (t.value === "__new") $("#f-newcat").focus(); }
+  if (t.id === "f-when") setWhen();
+  if (t.id === "f-due_date") updateWhenHint();
 });
 document.addEventListener("input", ev => {
   if (ev.target.id === "gq") { ui.gq = ev.target.value; const l = $("#glist"); if (l) l.innerHTML = guestCells(); }

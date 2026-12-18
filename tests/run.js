@@ -92,6 +92,27 @@ const actions = fc.oneof(
   fc.constantFrom("all", "mine", "open").map(v => ({ name: "filter " + v, run: async t => { await go(t, "checklist"); await click(t, t.d.querySelector(`[data-act=who][data-v=${v}]`)); } })),
   fc.constantFrom("Ashleigh", "Jen").map(v => ({ name: "I am " + v, run: async t => { await go(t, "more"); await click(t, t.d.querySelector("[data-act=whoami]")); await click(t, t.d.querySelector(`[data-act=pickme][data-v="${v}"]`)); } })),
   text.map(s => ({ name: `search guests ${JSON.stringify(s)}`, run: async t => { await go(t, "guests"); const q = t.d.getElementById("gq"); q.value = s; q.dispatchEvent(new t.w.Event("input", { bubbles: true })); await settle(t.w); } })),
+  fc.tuple(text, fc.constantFrom("none", "Week before", "Night before", "Morning of", "Day of", "date", "month"), fc.constantFrom("", "2027-02-14"), fc.constantFrom("", "15:30"), fc.oneof(fc.constant(null), text)).map(([s, when, dte, tm, newcat]) => ({ name: `add item ${JSON.stringify(s)} when=${when} ${dte} ${tm} section=${JSON.stringify(newcat)}`, mut: true, check: "when", when, run: async t => {
+    await go(t, "checklist"); await click(t, t.d.querySelector("[data-act=additem]"));
+    if (newcat !== null) { const c = t.d.getElementById("f-category"); c.value = "__new"; c.dispatchEvent(new t.w.Event("change", { bubbles: true })); await settle(t.w); }
+    const w = t.d.getElementById("f-when");
+    const val = when === "none" ? "" : when === "date" ? "__date" : when === "month" ? (w.querySelector('optgroup[label="Sometime in"] option')?.value ?? null) : when;
+    if (val === null || ![...w.options].some(o => o.value === val)) { t.skipWhen = true; await click(t, t.d.querySelector("[data-act=close]")); return false; }
+    w.value = val; w.dispatchEvent(new t.w.Event("change", { bubbles: true })); await settle(t.w);
+    if (when === "date") { const d = t.d.getElementById("f-due_date"); if (dte) { d.value = dte; d.dispatchEvent(new t.w.Event("change", { bubbles: true })); } const tt = t.d.getElementById("f-due_time"); tt.value = tm; }
+    const before = t.fake.db.items.length;
+    await fillAndSubmit(t, { title: s, ...(newcat !== null ? { newcat } : {}) });
+    t.lastItem = t.fake.db.items.length > before ? t.fake.db.items[t.fake.db.items.length - 1] : null;
+  } })),
+  fc.tuple(text, fc.constantFrom("", "Night before", "Beginning of party", "During party", "End of party"), text, fc.boolean()).map(([s, when, tags, need]) => ({ name: `add activity ${JSON.stringify(s)} when=${when} tags=${JSON.stringify(tags)} help=${need}`, mut: true, run: async t => {
+    await go(t, "activities"); await click(t, t.d.querySelector("[data-act=addact]"));
+    const w = t.d.getElementById("f-timing"); if (w && [...w.options].some(o => o.value === when)) w.value = when;
+    t.d.getElementById("f-needs_helper").value = need ? "1" : "";
+    await fillAndSubmit(t, { title: s, tags: tags + ", " + s });
+  } })),
+  fc.nat().map(i => ({ name: "open activity " + i, run: async t => { await go(t, "activities"); return click(t, pick($$(t.d, "[data-act=act]"), i)); } })),
+  fc.nat().map(i => ({ name: "help with activity " + i, mut: true, run: async t => { await go(t, "activities"); return click(t, pick($$(t.d, "[data-act=help]"), i)); } })),
+  fc.nat().map(i => ({ name: "tick in order of day " + i, mut: true, run: async t => { await go(t, "activities"); return click(t, pick($$(t.d, ".otick"), i)); } })),
   fc.nat().map(i => ({ name: "love pin " + i, run: async t => { await go(t, "ideas"); await tick(10); await settle(t.w); return click(t, pick($$(t.d, "[data-act=love]"), i)); } })),
   fc.tuple(fc.nat(), fc.integer({ min: -3, max: 3 })).map(([i, n]) => ({ name: `open pin ${i}, swipe ${n}`, run: async t => { await go(t, "ideas"); await tick(10); await settle(t.w); await click(t, pick($$(t.d, "[data-act=pin]"), i)); for (let k = 0; k < Math.abs(n); k++) await click(t, t.d.querySelector(`[data-act=pinnav][data-v="${n < 0 ? -1 : 1}"]`)); } })),
   fc.constant({ name: "love inside viewer then close", run: async t => { const v = t.d.getElementById("viewer"); if (!v || v.hidden) return; await click(t, v.querySelector("[data-act=love]")); await click(t, v.querySelector("[data-act=closepin]")); } }),
@@ -157,6 +178,17 @@ async function runSequence(seq) {
       if (before.failArmed && !t.fake.ctl.failNext && wrote === 0) {
         const toast = t.d.getElementById("toast").textContent;
         if (!/Couldn't/.test(toast)) p.push(`failed save showed no error message (toast: "${toast}")`);
+      }
+      if (t.skipWhen) { t.skipWhen = false; t.lastItem = null; }
+      if (a.check === "when" && t.lastItem) {
+        const it = t.lastItem;
+        if (a.when === "date" && !it.due_date) p.push("picked a date but none was saved");
+        if (a.when === "date" && it.timing) p.push("picked a date but a loose timing was also saved");
+        if (["Week before", "Night before", "Morning of", "Day of"].includes(a.when) && it.timing !== a.when) p.push(`chose ${a.when} but saved ${it.timing}`);
+        if (a.when === "none" && (it.timing || it.due_date)) p.push("chose No date but a date was saved");
+        if (a.when === "month" && !/^(Early|Mid|Late) [A-Z][a-z]{2}$/.test(it.timing || "")) p.push(`chose Sometime in but saved ${it.timing}`);
+        if (it.due_time && !it.due_date) p.push("time saved without a date");
+        t.lastItem = null;
       }
       if (p.length) return { ok: false, problems: p, steps: log };
     }
