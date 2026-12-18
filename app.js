@@ -200,14 +200,14 @@ const hasSpot = () => S.event && S.event.venue_lat != null && S.event.venue_lng 
 function mapLinks(e) {
   const q = encodeURIComponent([e.venue, e.venue_address].filter(Boolean).join(", "));
   return {
-    apple: `https://maps.apple.com/?q=${encodeURIComponent(e.venue || "Venue")}&ll=${e.venue_lat},${e.venue_lng}`,
-    google: `https://www.google.com/maps/search/?api=1&query=${q || `${e.venue_lat},${e.venue_lng}`}`
+    apple: e.venue_lat != null ? `https://maps.apple.com/?q=${encodeURIComponent(e.venue || "Venue")}&ll=${e.venue_lat},${e.venue_lng}` : `https://maps.apple.com/?q=${q}`,
+    google: `https://www.google.com/maps/search/?api=1&query=${q}`
   };
 }
 function mapCard() {
-  if (!hasSpot()) return "";
+  if (!S.event.venue) return "";
   const l = mapLinks(S.event);
-  return `<section class="mapcard"><div id="map" role="img" aria-label="Map of ${esc(S.event.venue)}"></div>
+  return `<section class="mapcard">${hasSpot() ? `<div id="map" role="img" aria-label="Map of ${esc(S.event.venue)}"></div>` : ""}
     <div class="mapbtns"><a href="${esc(l.apple)}" target="_blank" rel="noopener">Apple Maps</a><a href="${esc(l.google)}" target="_blank" rel="noopener">Google Maps</a></div></section>`;
 }
 let leafletLoading = null;
@@ -230,27 +230,27 @@ async function drawMap() {
   L.marker(ll, { icon: L.divIcon({ className: "pin", html: "<span></span>", iconSize: [28, 28], iconAnchor: [14, 28] }) }).addTo(map);
 }
 let venueResults = [], venueTimer = null, nearMe = null;
-function placeLabel(p) {
-  const a = p.properties || {};
+function placeLabel(a) {
   const street = [a.housenumber, a.street].filter(Boolean).join(" ");
   const name = a.name || street || a.city || "Unnamed place";
   const addr = [a.name ? street : "", a.city || a.county, a.state].filter(Boolean).join(", ");
-  return { name, addr, lat: p.geometry.coordinates[1], lng: p.geometry.coordinates[0] };
+  return { name, addr, lat: a.lat, lng: a.lng };
 }
+// Searches go through our Supabase function, which holds the free map-search key.
 async function searchPlaces(q) {
-  const u = new URL("/places", location.origin);
-  u.searchParams.set("q", q); u.searchParams.set("limit", "6"); u.searchParams.set("lang", "en");
+  const u = new URL(CFG.supabaseUrl + "/functions/v1/places");
+  u.searchParams.set("q", q);
   const bias = nearMe || (hasSpot() ? { lat: S.event.venue_lat, lng: S.event.venue_lng } : null);
   if (bias) { u.searchParams.set("lat", bias.lat); u.searchParams.set("lon", bias.lng); }
   const r = await fetch(u); if (!r.ok) throw new Error("search failed");
-  return (await r.json()).features.map(placeLabel);
+  return (await r.json()).places.map(placeLabel);
 }
 function venueSheet() {
   const e = S.event;
   openSheet("Venue",
     `<label class="search" style="margin:4px 0 10px">${svg(I.search).replace("<svg", '<svg width="18" height="18"')}<input id="vq" type="search" placeholder="Search a place or address" value="${esc(e.venue || "")}" autocomplete="off" aria-label="Search places"></label>
      <div class="chips" style="margin-bottom:12px"><button type="button" data-act="nearme" aria-pressed="${!!nearMe}">Near me</button></div>
-     <section class="group"><ul class="cells" id="vlist"><li class="empty">Type a venue name, like a restaurant or a park, or an address.</li></ul><p class="foot">Search by OpenStreetMap. For a private home, type the address.</p></section>
+     <section class="group"><ul class="cells" id="vlist"><li class="empty">Type a venue name, like a restaurant or a park, or an address.</li></ul><p class="foot">Place search by Geoapify, map data © OpenStreetMap. For a private home, type the address.</p></section>
      ${e.venue ? `<button type="button" class="btn danger" data-act="venueclear">Remove venue</button>` : ""}`, {});
   const q = $("#vq"); if (q.value) runVenueSearch(q.value);
 }
