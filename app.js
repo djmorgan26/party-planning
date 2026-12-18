@@ -136,7 +136,6 @@ function render() {
   app.innerHTML = VIEWS[r]();
   onScroll();
   if (r === "ideas") buildPins();
-  if (r === "home") drawMap();
 }
 function onScroll() { const n = $(".navbar"); if (n) n.classList.toggle("scrolled", scrollY > 36); }
 addEventListener("scroll", onScroll, { passive: true });
@@ -195,7 +194,7 @@ function home() {
     group("Recent activity", S.log.length ? S.log.slice(0, 6).map(a => `<li class="cell"><span class="main"><span class="t" style="font-size:15px">${a.actor ? `<b style="font-weight:600">${esc(a.actor)}</b> ` : ""}${esc(a.text)}</span></span><span class="v" style="font-size:14px">${ago(a.created_at)}</span></li>`).join("") : emptyCell("Nothing yet", "Changes people make show up here.")) + `</div></div>`
   );
 }
-/* ---------- Venue: free OpenStreetMap search (Photon) and map tiles (CARTO) ---------- */
+/* ---------- Venue: search and map image come from our Supabase "places" function (Geoapify free tier) ---------- */
 const hasSpot = () => S.event && S.event.venue_lat != null && S.event.venue_lng != null;
 function mapLinks(e) {
   const q = encodeURIComponent([e.venue, e.venue_address].filter(Boolean).join(", "));
@@ -207,27 +206,9 @@ function mapLinks(e) {
 function mapCard() {
   if (!S.event.venue) return "";
   const l = mapLinks(S.event);
-  return `<section class="mapcard">${hasSpot() ? `<div id="map" role="img" aria-label="Map of ${esc(S.event.venue)}"></div>` : ""}
+  const img = hasSpot() ? `${CFG.supabaseUrl}/functions/v1/places?map=${S.event.venue_lat.toFixed(5)},${S.event.venue_lng.toFixed(5)}` : "";
+  return `<section class="mapcard">${img ? `<a href="${esc(l.apple)}" target="_blank" rel="noopener" class="mapimg"><img src="${esc(img)}" alt="Map showing ${esc(S.event.venue)}" loading="lazy" onerror="this.parentNode.remove()"></a><p class="mapattr">Map: Geoapify, © OpenStreetMap contributors</p>` : ""}
     <div class="mapbtns"><a href="${esc(l.apple)}" target="_blank" rel="noopener">Apple Maps</a><a href="${esc(l.google)}" target="_blank" rel="noopener">Google Maps</a></div></section>`;
-}
-let leafletLoading = null;
-function loadLeaflet() {
-  if (window.L) return Promise.resolve();
-  if (leafletLoading) return leafletLoading;
-  leafletLoading = new Promise((res, rej) => {
-    const css = document.createElement("link"); css.rel = "stylesheet"; css.href = "https://unpkg.com/leaflet@1.9.4/dist/leaflet.css"; document.head.appendChild(css);
-    const s = document.createElement("script"); s.src = "https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"; s.onload = res; s.onerror = rej; document.head.appendChild(s);
-  });
-  return leafletLoading;
-}
-async function drawMap() {
-  const el = $("#map"); if (!el || !hasSpot()) return;
-  try { await loadLeaflet(); } catch { el.innerHTML = '<p class="empty">Map unavailable right now.</p>'; return; }
-  if (!document.body.contains(el)) return;
-  const ll = [S.event.venue_lat, S.event.venue_lng];
-  const map = L.map(el, { zoomControl: false, attributionControl: true, scrollWheelZoom: false, dragging: !matchMedia("(pointer:coarse)").matches }).setView(ll, 15);
-  L.tileLayer("https://{s}.basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}{r}.png", { maxZoom: 19, attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> &copy; <a href="https://carto.com/attributions">CARTO</a>' }).addTo(map);
-  L.marker(ll, { icon: L.divIcon({ className: "pin", html: "<span></span>", iconSize: [28, 28], iconAnchor: [14, 28] }) }).addTo(map);
 }
 let venueResults = [], venueTimer = null, nearMe = null;
 function placeLabel(a) {
