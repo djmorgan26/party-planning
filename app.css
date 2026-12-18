@@ -13,13 +13,9 @@
   --round:ui-rounded,"SF Pro Rounded",Nunito,system-ui,sans-serif;
   --text:-apple-system,BlinkMacSystemFont,"SF Pro Text",system-ui,"Segoe UI",Roboto,sans-serif;
   --safe-b:env(safe-area-inset-bottom,0px);--safe-t:env(safe-area-inset-top,0px);
-  color-scheme:light dark;
+  color-scheme:light;
 }
-@media (prefers-color-scheme:dark){:root{
-  --bg:#000;--surface:#1C1B1D;--ink:#F5F1F3;--mute:#9C959A;--sep:#2E2A2D;
-  --rose:#FF7E9B;--rose-ink:#FF9DB3;--petal:#3A2129;--sage:#9DC197;--butter:#4A3F1E;
-  --fill:rgba(160,140,150,.18);--bar:rgba(18,16,17,.8);
-}}
+/* Light only on purpose: the blush look is the point of the app. */
 *{box-sizing:border-box;min-width:0;-webkit-tap-highlight-color:transparent}
 html,body{margin:0;height:100%}
 body{background:var(--bg);color:var(--ink);font:17px/1.35 var(--text);-webkit-font-smoothing:antialiased;overflow-x:clip}
@@ -140,7 +136,7 @@ button.cell:active,.cell.tap:active{background:var(--fill)}
 @keyframes up{from{transform:translateY(100%)}}
 @keyframes fade{from{opacity:0}}
 .cells > .field,.field{display:flex;align-items:center;gap:12px;padding:0 16px;min-height:48px;position:relative}
-.field label{flex:none;width:96px;font-size:17px}
+.field label{flex:none;min-width:84px;font-size:17px;white-space:nowrap}
 .field input,.field select,.field textarea{flex:1;border:0;background:transparent;font-size:17px;min-height:46px;text-align:right;outline:none;color:var(--ink);width:100%}
 .field select{text-align-last:right;-webkit-appearance:none;appearance:none;color:var(--mute)}
 .field textarea{text-align:left;padding:12px 0;min-height:84px;resize:vertical}
@@ -159,6 +155,7 @@ button.cell:active,.cell.tap:active{background:var(--fill)}
 .welcome p{color:var(--mute);margin:0 0 22px}
 .flower{width:72px;height:72px;margin-bottom:18px}
 .cells > datalist{display:none}
+.tabbar[hidden]{display:none!important}
 
 /* Computer: sidebar like iPad/Mac apps, wider two-column content */
 @media(min-width:1000px){
