@@ -1,0 +1,8 @@
+{
+  "rewrites": [
+    { "source": "/places", "destination": "https://photon.komoot.io/api/" }
+  ],
+  "headers": [
+    { "source": "/places", "headers": [{ "key": "Cache-Control", "value": "public, s-maxage=86400" }] }
+  ]
+}

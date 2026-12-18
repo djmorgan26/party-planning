@@ -238,7 +238,7 @@ function placeLabel(p) {
   return { name, addr, lat: p.geometry.coordinates[1], lng: p.geometry.coordinates[0] };
 }
 async function searchPlaces(q) {
-  const u = new URL("https://photon.komoot.io/api/");
+  const u = new URL("/places", location.origin);
   u.searchParams.set("q", q); u.searchParams.set("limit", "6"); u.searchParams.set("lang", "en");
   const bias = nearMe || (hasSpot() ? { lat: S.event.venue_lat, lng: S.event.venue_lng } : null);
   if (bias) { u.searchParams.set("lat", bias.lat); u.searchParams.set("lon", bias.lng); }
