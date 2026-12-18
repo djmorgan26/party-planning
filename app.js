@@ -42,25 +42,26 @@ if (window.supabase) {
 }
 
 /* ---------- State ---------- */
-const S = { event: null, helpers: [], items: [], guests: [], menu: [], acts: [], exp: [], insp: [], log: [] };
-const ui = { list: "do", who: "all", gseg: "all", gq: "" };
+const S = { event: null, helpers: [], items: [], guests: [], menu: [], acts: [], exp: [], insp: [], log: [], loves: [] };
+const ui = { list: "do", who: "all", gseg: "all", gq: "", pins: "all" };
 let me = null;
 
-const TABLES = { helpers: "helpers", items: "items", guests: "guests", menu: "menu_items", acts: "activities", exp: "expenses", insp: "inspiration" };
+const TABLES = { helpers: "helpers", items: "items", guests: "guests", menu: "menu_items", acts: "activities", exp: "expenses", insp: "inspiration", loves: "pin_loves" };
 
 async function loadAll() {
   const q = (t, order = "sort") => db.from(t).select("*").order(order, { ascending: true });
-  const [ev, h, it, g, m, a, x, i, l] = await Promise.all([
+  const [ev, h, it, g, m, a, x, i, l, pl] = await Promise.all([
     db.from("events").select("*").limit(1).maybeSingle(),
     q("helpers"), q("items"), q("guests"), q("menu_items"), q("activities"),
     q("expenses", "created_at"), q("inspiration"),
-    db.from("activity").select("*").order("created_at", { ascending: false }).limit(20)
+    db.from("activity").select("*").order("created_at", { ascending: false }).limit(20),
+    db.from("pin_loves").select("*")
   ]);
   const err = [ev, h, it, g, m, a, x, i, l].find(r => r.error);
   if (err) throw err.error;
   if (!ev.data) throw new Error("not-found");
   S.event = ev.data; S.helpers = h.data; S.items = it.data; S.guests = g.data;
-  S.menu = m.data; S.acts = a.data; S.exp = x.data; S.insp = i.data; S.log = l.data;
+  S.menu = m.data; S.acts = a.data; S.exp = x.data; S.insp = i.data; S.log = l.data; S.loves = pl.error ? [] : pl.data;
   me = store.get("pp-me:" + S.event.id);
   const carried = store.get("pp-me-next");
   if (!me && carried) { me = carried; store.set("pp-me:" + S.event.id, me); }
@@ -135,7 +136,7 @@ function render() {
   $("#tabbar").innerHTML = TABS.map(t => `<a href="#${t[0]}" class="${t[3] ? "wide" : ""}${t[0] === "more" && SUB[r] ? " sub-current" : ""}"${t[0] === r ? ' aria-current="page"' : ""}>${svg(t[2], 1.8)}${t[1]}</a>`).join("");
   app.innerHTML = VIEWS[r]();
   onScroll();
-  if (r === "ideas") buildPins();
+  if (r === "ideas") healPinLinks();
 }
 function onScroll() { const n = $(".navbar"); if (n) n.classList.toggle("scrolled", scrollY > 36); }
 addEventListener("scroll", onScroll, { passive: true });
@@ -344,16 +345,98 @@ const pinHelp = (compact) => `<section class="pinhelp${compact ? " compact" : ""
   </ol>`}
   <div class="pinbtns"><a class="btn plain" href="https://www.pinterest.com/" target="_blank" rel="noopener">Open Pinterest</a><button type="button" class="btn" data-act="pastepin">${compact ? "Add another board" : "Paste board link"}</button></div>
 </section>`;
-function ideas() {
-  const has = S.insp.length > 0;
-  return page("Ideas", `<p class="lede">Pinterest boards and inspiration links for the look of the party.</p>` +
-    (has ? "" : pinHelp(false)) +
-    S.insp.map(x => {
-      const board = isBoard(x.url);
-      return `<section class="group">${board ? `<div class="pin-wrap"><a data-pin-do="embedBoard" data-pin-board-width="600" data-pin-scale-height="260" data-pin-scale-width="90" href="${esc(x.url)}"></a></div>` : ""}<ul class="cells"><li><button class="cell tap" data-act="insp" data-id="${x.id}"><span class="main"><span class="t">${esc(x.caption || "Pinterest board")}</span><span class="s"><span>${esc(x.url.replace(/^https:\/\/(www\.)?/, "").slice(0, 48))}</span></span></span>${chev}</button></li></ul></section>`;
-    }).join("") +
-    (has ? pinHelp(true) : ""), { left: back, right: addBtn("addinsp") });
+// Pins for each linked board, fetched through our "places" function (Pinterest's public board feed)
+const boards = {}; // url -> { status: "loading"|"ok"|"error", board, pins }
+async function loadBoard(url, retry = true) {
+  if (boards[url] && boards[url].status !== "error") return;
+  boards[url] = { status: "loading" };
+  try {
+    const r = await fetch(CFG.supabaseUrl + "/functions/v1/places?board=" + encodeURIComponent(url));
+    if (!r.ok) throw new Error("board " + r.status);
+    const d = await r.json();
+    boards[url] = { status: "ok", board: d.board, pins: d.pins || [] };
+  } catch {
+    if (retry) { delete boards[url]; await new Promise(res => setTimeout(res, 1200)); return loadBoard(url, false); }
+    boards[url] = { status: "error" };
+  }
+  if (route() === "ideas") render();
 }
+function feedPins() {
+  const list = [];
+  for (const x of S.insp) {
+    const b = boards[x.url];
+    if (b && b.status === "ok") b.pins.forEach(p => list.push({ ...p, boardId: x.id, boardName: x.caption || b.board.name }));
+  }
+  if (ui.pins === "loved") return list.filter(p => S.loves.some(l => l.pin_id === p.id));
+  if (ui.pins !== "all") return list.filter(p => p.boardId === ui.pins);
+  return list;
+}
+const lovesOf = id => S.loves.filter(l => l.pin_id === id);
+const heart = filled => `<svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path d="M12 20.5s-7.5-4.6-9.3-9.2C1.4 7.8 3.6 4.5 7 4.5c2 0 3.5 1.1 5 3 1.5-1.9 3-3 5-3 3.4 0 5.6 3.3 4.3 6.8-1.8 4.6-9.3 9.2-9.3 9.2z" fill="${filled ? "currentColor" : "none"}" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/></svg>`;
+function ideas() {
+  if (!S.insp.length) return page("Ideas", `<p class="lede">Pinterest boards for the look of the party, right here in the app.</p>` + pinHelp(false), { left: back, right: addBtn("addinsp") });
+  S.insp.forEach(x => { if (isBoard(x.url)) loadBoard(x.url); });
+  const pins = feedPins();
+  const loading = S.insp.some(x => isBoard(x.url) && (!boards[x.url] || boards[x.url].status === "loading"));
+  const failed = S.insp.filter(x => !isBoard(x.url) || (boards[x.url] && boards[x.url].status === "error"));
+  const lovedCount = new Set(S.loves.map(l => l.pin_id)).size;
+  const chips = [["all", "All pins"], ["loved", `Loved${lovedCount ? " " + lovedCount : ""}`]].concat(S.insp.length > 1 ? S.insp.map(x => [x.id, x.caption || "Board"]) : []);
+  const heads = S.insp.filter(x => boards[x.url] && boards[x.url].status === "ok").map(x => {
+    const b = boards[x.url].board;
+    return `<div class="boardhead">${b.avatar ? `<img src="${esc(b.avatar)}" alt="" width="36" height="36">` : ""}<div class="main"><b>${esc(x.caption || b.name)}</b><span>${esc(b.owner || "")}${b.owner ? ", " : ""}${b.count} pins</span></div><a class="navbtn" href="${esc(b.url)}" target="_blank" rel="noopener">Pinterest</a><button class="navbtn" data-act="insp" data-id="${x.id}" aria-label="Edit ${esc(x.caption || b.name)}">Edit</button></div>`;
+  }).join("");
+  return page("Ideas", `
+    ${heads}
+    <div class="chips" role="group" aria-label="Show">${chips.map(c => `<button data-act="pinfilter" data-v="${esc(c[0])}" aria-pressed="${ui.pins === c[0]}">${esc(c[1])}</button>`).join("")}</div>
+    ${pins.length ? `<div class="masonry">${pins.map((p, i) => {
+      const lv = lovesOf(p.id), mine = me && lv.some(l => l.who === me);
+      return `<div class="pin"><button class="pinimg" data-act="pin" data-v="${i}" aria-label="Open pin ${i + 1}${p.text ? ": " + esc(p.text.slice(0, 60)) : ""}" style="background:${esc(p.color || "var(--petal)")};aspect-ratio:${p.w}/${p.h}"><img src="${esc(p.thumb)}" alt="" loading="lazy" width="${p.w}" height="${p.h}"></button>
+        <button class="pinlove${mine ? " on" : ""}" data-act="love" data-v="${esc(p.id)}" aria-pressed="${!!mine}" aria-label="${mine ? "Unlove" : "Love"} this pin">${heart(mine)}${lv.length ? `<span>${lv.length}</span>` : ""}</button></div>`;
+    }).join("")}</div>`
+      : loading ? `<div class="masonry">${Array.from({ length: 8 }, (_, i) => `<div class="pin skel" style="aspect-ratio:3/${3 + (i % 3)}"></div>`).join("")}</div>`
+      : group("", emptyCell(ui.pins === "loved" ? "No loved pins yet" : "No pins to show", ui.pins === "loved" ? "Tap the heart on a pin to save it here for everyone." : "Check the board link, or try again in a moment."))}
+    ${failed.map(x => group("", `<li><button class="cell tap" data-act="insp" data-id="${x.id}"><span class="main"><span class="t">${esc(x.caption || "Link")}</span><span class="s"><span>${isBoard(x.url) ? "Couldn't load this board's pins right now" : "This link isn't a Pinterest board, so it can't show here"}</span></span></span>${chev}</button></li>`)).join("")}
+    ${pinHelp(true)}`, { left: back, right: addBtn("addinsp") });
+}
+
+/* Full-screen pin viewer with swipe */
+let viewer = null;
+function openPin(i) {
+  const pins = feedPins(); if (!pins.length) return;
+  i = (i + pins.length) % pins.length;
+  const p = pins[i], lv = lovesOf(p.id), mine = me && lv.some(l => l.who === me);
+  if (!viewer) {
+    viewer = document.createElement("div"); viewer.id = "viewer"; viewer.setAttribute("role", "dialog"); viewer.setAttribute("aria-modal", "true"); viewer.setAttribute("aria-label", "Pin");
+    document.body.appendChild(viewer);
+    let x0 = null;
+    viewer.addEventListener("touchstart", e => { x0 = e.touches[0].clientX; }, { passive: true });
+    viewer.addEventListener("touchend", e => { if (x0 == null) return; const dx = e.changedTouches[0].clientX - x0; x0 = null; if (Math.abs(dx) > 50) openPin(Number(viewer.dataset.i) + (dx < 0 ? 1 : -1)); });
+  }
+  viewer.dataset.i = i;
+  viewer.innerHTML = `<div class="vtop"><button class="vbtn" data-act="closepin" aria-label="Close">${svg('<path d="M6 6l12 12M18 6 6 18"/>', 2.4)}</button><span>${i + 1} of ${pins.length}</span><a class="vbtn" href="${esc(p.url)}" target="_blank" rel="noopener" aria-label="Open on Pinterest">${svg(I.share, 2)}</a></div>
+    <div class="vimg"><button class="vnav prev" data-act="pinnav" data-v="-1" aria-label="Previous pin">${svg('<path d="m15 5-7 7 7 7"/>', 2.6)}</button><img src="${esc(p.image)}" alt="${esc(p.text || "Pin from " + p.boardName)}" style="background:${esc(p.color || "#222")}"><button class="vnav next" data-act="pinnav" data-v="1" aria-label="Next pin">${svg(I.chev, 2.6)}</button></div>
+    <div class="vbar"><button class="vlove${mine ? " on" : ""}" data-act="love" data-v="${esc(p.id)}" aria-pressed="${!!mine}">${heart(mine)} ${mine ? "Loved" : "Love"}</button>
+      <div class="vmeta">${lv.length ? `<b>Loved by ${esc(lv.map(l => l.who).join(", "))}</b>` : `<b>${esc(p.boardName)}</b>`}${p.text ? `<span>${esc(p.text)}</span>` : ""}</div></div>`;
+  viewer.hidden = false; document.body.style.overflow = "hidden";
+  const next = pins[(i + 1) % pins.length]; if (next) { const im = new Image(); im.src = next.image; }
+}
+function closePin() { if (viewer) { viewer.hidden = true; document.body.style.overflow = ""; } }
+async function toggleLove(pinId) {
+  if (!me) { whoSheet(true); return; }
+  const mine = S.loves.find(l => l.pin_id === pinId && l.who === me);
+  if (mine) {
+    S.loves = S.loves.filter(l => l !== mine); refreshLoves();
+    const { error } = await db.from("pin_loves").delete().eq("id", mine.id);
+    if (error) { S.loves.push(mine); refreshLoves(); toast(FAIL); }
+  } else {
+    const temp = { id: "tmp" + Date.now(), pin_id: pinId, who: me }; S.loves.push(temp); refreshLoves();
+    const { data, error } = await db.from("pin_loves").insert({ event_id: S.event.id, pin_id: pinId, who: me }).select().single();
+    S.loves = S.loves.filter(l => l !== temp);
+    if (error) { refreshLoves(); toast(FAIL); return; }
+    S.loves.push(data); refreshLoves(); log("loved a Pinterest idea");
+  }
+}
+function refreshLoves() { if (route() === "ideas") render(); if (viewer && !viewer.hidden) openPin(Number(viewer.dataset.i)); }
 
 function budget() {
   const menuCost = S.menu.reduce((s, m) => s + (m.price_cents || 0), 0);
@@ -641,6 +724,11 @@ document.addEventListener("click", async ev => {
     case "addexp": expSheet(null); break;
     case "insp": inspSheet(find("insp", id)); break;
     case "addinsp": inspSheet(null); break;
+    case "pinfilter": ui.pins = v; render(); break;
+    case "pin": openPin(Number(v)); break;
+    case "pinnav": openPin(Number(viewer.dataset.i) + Number(v)); break;
+    case "closepin": closePin(); break;
+    case "love": toggleLove(v); break;
     case "pastepin": {
       let text = "";
       try { text = (await navigator.clipboard.readText()).trim(); } catch {}
@@ -676,12 +764,15 @@ document.addEventListener("input", ev => {
   if (ev.target.id === "gq") { ui.gq = ev.target.value; const l = $("#glist"); if (l) l.innerHTML = guestCells(); }
   if (ev.target.id === "vq") runVenueSearch(ev.target.value);
 });
-document.addEventListener("keydown", ev => { if (ev.key === "Escape" && !$("#sheet").hidden) closeSheet(); });
-addEventListener("hashchange", () => { render(); scrollTo(0, 0); });
+document.addEventListener("keydown", ev => {
+  if (viewer && !viewer.hidden) { if (ev.key === "Escape") closePin(); if (ev.key === "ArrowRight") openPin(Number(viewer.dataset.i) + 1); if (ev.key === "ArrowLeft") openPin(Number(viewer.dataset.i) - 1); return; }
+  if (ev.key === "Escape" && !$("#sheet").hidden) closeSheet();
+});
+addEventListener("hashchange", () => { closePin(); render(); scrollTo(0, 0); });
 
 /* ---------- Keeping in sync ---------- */
 async function refresh() {
-  if (document.hidden || !$("#sheet").hidden) return;
+  if (document.hidden || !$("#sheet").hidden || (viewer && !viewer.hidden)) return;
   const a = document.activeElement; if (a && /INPUT|TEXTAREA|SELECT/.test(a.tagName)) return;
   try { await loadAll(); render(); } catch {}
 }
@@ -689,18 +780,8 @@ document.addEventListener("visibilitychange", () => { if (!document.hidden) refr
 setInterval(refresh, 30000);
 
 /* ---------- Pinterest ---------- */
-let pinLoaded = false, healing = false;
-function buildPins() {
-  healPinLinks();
-  const boards = document.querySelectorAll("[data-pin-do=embedBoard]");
-  if (!boards.length) return;
-  // size each board to its card so it fits phones and computers
-  boards.forEach(a => { const w = Math.max(240, Math.min(900, a.parentNode.clientWidth - 24)); a.setAttribute("data-pin-board-width", String(w)); a.setAttribute("data-pin-scale-width", w < 420 ? "80" : "110"); a.setAttribute("data-pin-scale-height", w < 420 ? "320" : "420"); });
-  if (window.PinUtils) { window.PinUtils.build(); return; }
-  if (pinLoaded) return; pinLoaded = true;
-  const s = document.createElement("script"); s.async = true; s.src = "https://assets.pinterest.com/js/pinit.js"; document.body.appendChild(s);
-}
-// Boards saved as pin.it short links (from the Pinterest app) get expanded once so they can be embedded.
+let healing = false;
+// Boards saved as pin.it short links (from the Pinterest app) get expanded once so their pins can show.
 async function healPinLinks() {
   if (healing) return; healing = true;
   try {

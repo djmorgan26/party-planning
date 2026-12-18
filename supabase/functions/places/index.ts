@@ -2,6 +2,7 @@
 //   GET ?q=text[&lat=..&lon=..]  -> { places: [...] }   venue search (Geoapify; venues first, then addresses)
 //   GET ?map=lat,lng            -> PNG map with a pin  (Geoapify static map, cached for a week)
 //   GET ?expand=https://pin.it/… -> { url }            Pinterest short link expanded to the full board link
+//   GET ?board=https://www.pinterest.com/user/board/ -> { board, pins }  public board pins for the in-app feed
 // The Geoapify key lives in the GEOAPIFY_KEY secret, so it never reaches the browser.
 const UA = "PartyPlanner/1.0 (https://ashleighs-parties.vercel.app)";
 const cors = {
@@ -118,6 +119,36 @@ async function expandPin(raw: string): Promise<Response> {
   return json({ url: url.toString() });
 }
 
+// Public board pins, from the same feed Pinterest's own board widget uses. Cached for 30 minutes.
+async function boardPins(raw: string): Promise<Response> {
+  let u: URL;
+  try { u = new URL(raw); } catch { return json({ error: "bad link" }, 400); }
+  if (!/(^|\.)pinterest\.[a-z.]+$/.test(u.hostname)) return json({ error: "not a Pinterest board" }, 400);
+  const [user, board] = u.pathname.split("/").filter(Boolean);
+  if (!user || !board) return json({ error: "not a board link" }, 400);
+  const r = await fetch(`https://widgets.pinterest.com/v3/pidgets/boards/${encodeURIComponent(user)}/${encodeURIComponent(board)}/pins/`, { headers: { "User-Agent": UA, "Accept": "application/json" } });
+  if (!r.ok) return json({ error: "Pinterest didn't answer", status: r.status }, 502);
+  const d = (await r.json()).data || {};
+  const pins = (d.pins || []).map((p: any) => {
+    const img = p.images?.["564x"] || p.images?.["237x"] || {};
+    return {
+      id: String(p.id),
+      image: img.url ? img.url.replace("/564x/", "/736x/") : null,
+      thumb: img.url || null,
+      w: img.width || 564, h: img.height || 564,
+      color: p.dominant_color || null,
+      text: (p.description || "").trim() || null,
+      source: p.link || null,
+      url: `https://www.pinterest.com/pin/${p.id}/`,
+    };
+  }).filter((p: any) => p.image);
+  const b = d.board || {}, owner = d.user || b.owner || {};
+  return new Response(JSON.stringify({
+    board: { name: b.name || board, count: b.pin_count ?? pins.length, owner: owner.full_name || null, avatar: owner.image_small_url || null, url: `https://www.pinterest.com/${user}/${board}/` },
+    pins,
+  }), { headers: { ...cors, "Content-Type": "application/json", "Cache-Control": "public, max-age=1800" } });
+}
+
 Deno.serve(async (req) => {
   if (req.method === "OPTIONS") return new Response("ok", { headers: cors });
   if (req.method !== "GET") return json({ error: "Use GET" }, 405);
@@ -126,6 +157,8 @@ Deno.serve(async (req) => {
   if (map) return mapImage(map);
   const expand = url.searchParams.get("expand");
   if (expand) return expandPin(expand);
+  const board = url.searchParams.get("board");
+  if (board) return boardPins(board);
   const q = (url.searchParams.get("q") || "").trim().slice(0, 120);
   const lat = url.searchParams.get("lat"), lon = url.searchParams.get("lon");
   if (q.length < 3) return json({ places: [] });

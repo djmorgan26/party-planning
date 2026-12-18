@@ -25,7 +25,7 @@ const seed = () => ({
     .map((g, i) => ({ id: "g" + i, event_id: "e1", first_name: g[0], last_name: g[1], likely: g[2], rsvp: g[3], notes: null, sort: i })),
   menu_items: [{ id: "m0", event_id: "e1", section: "Henri's catering", name: "Pasta salad", qty: 2, servings: "20", price_cents: 7400, notes: null, sort: 0 }, { id: "m1", event_id: "e1", section: "Drinks", name: "Ice bags", qty: 3, servings: null, price_cents: null, notes: null, sort: 1 }],
   activities: [{ id: "a0", event_id: "e1", title: "Seeds of Wisdom", description: "Guest book", timing: "During shower", helper: null, needs_helper: true, sort: 0 }],
-  expenses: [], inspiration: [], activity: []
+  expenses: [], inspiration: [{ id: "p0", event_id: "e1", url: "https://www.pinterest.com/ash/baby-shower/", caption: "Vision Board", sort: 0 }], activity: [], pin_loves: []
 });
 
 const tick = (ms = 0) => new Promise(r => setTimeout(r, ms));
@@ -46,6 +46,8 @@ async function boot() {
   w.matchMedia = () => ({ matches: false });
   w.supabase = { createClient: () => fake.client };
   w.PARTY_CONFIG = { supabaseUrl: "https://example.supabase.co", supabaseKey: "pk" };
+  const PINS = Array.from({ length: 12 }, (_, i) => ({ id: "pin" + i, image: "https://i.pinimg.com/736x/" + i + ".jpg", thumb: "https://i.pinimg.com/564x/" + i + ".jpg", w: 564, h: 564 + (i % 4) * 150, color: "#e8d", text: i % 3 ? "Pin <b>" + i + "</b>" : null, url: "https://www.pinterest.com/pin/" + i + "/" }));
+  w.fetch = async u => ({ ok: true, json: async () => String(u).includes("board=") ? { board: { name: "Baby shower", count: 12, owner: "Ashleigh", url: "https://www.pinterest.com/ash/baby-shower/" }, pins: PINS } : { places: [] } });
   w.addEventListener("error", e => errors.push("window error: " + e.message));
   w.addEventListener("unhandledrejection", e => errors.push("unhandled rejection: " + (e.reason && e.reason.stack || e.reason)));
   w.eval(appJs);
@@ -90,6 +92,10 @@ const actions = fc.oneof(
   fc.constantFrom("all", "mine", "open").map(v => ({ name: "filter " + v, run: async t => { await go(t, "checklist"); await click(t, t.d.querySelector(`[data-act=who][data-v=${v}]`)); } })),
   fc.constantFrom("Ashleigh", "Jen").map(v => ({ name: "I am " + v, run: async t => { await go(t, "more"); await click(t, t.d.querySelector("[data-act=whoami]")); await click(t, t.d.querySelector(`[data-act=pickme][data-v="${v}"]`)); } })),
   text.map(s => ({ name: `search guests ${JSON.stringify(s)}`, run: async t => { await go(t, "guests"); const q = t.d.getElementById("gq"); q.value = s; q.dispatchEvent(new t.w.Event("input", { bubbles: true })); await settle(t.w); } })),
+  fc.nat().map(i => ({ name: "love pin " + i, run: async t => { await go(t, "ideas"); await tick(10); await settle(t.w); return click(t, pick($$(t.d, "[data-act=love]"), i)); } })),
+  fc.tuple(fc.nat(), fc.integer({ min: -3, max: 3 })).map(([i, n]) => ({ name: `open pin ${i}, swipe ${n}`, run: async t => { await go(t, "ideas"); await tick(10); await settle(t.w); await click(t, pick($$(t.d, "[data-act=pin]"), i)); for (let k = 0; k < Math.abs(n); k++) await click(t, t.d.querySelector(`[data-act=pinnav][data-v="${n < 0 ? -1 : 1}"]`)); } })),
+  fc.constant({ name: "love inside viewer then close", run: async t => { const v = t.d.getElementById("viewer"); if (!v || v.hidden) return; await click(t, v.querySelector("[data-act=love]")); await click(t, v.querySelector("[data-act=closepin]")); } }),
+  fc.constantFrom("all", "loved").map(v => ({ name: "pins filter " + v, run: async t => { await go(t, "ideas"); await click(t, t.d.querySelector(`[data-act=pinfilter][data-v=${v}]`)); } })),
   fc.constant({ name: "next save fails", fail: true, run: async t => { t.fake.ctl.failNext = true; } }),
   fc.constant({ name: "cancel any sheet", run: async t => { await click(t, t.d.querySelector("[data-act=close]")); } })
 );
@@ -118,6 +124,15 @@ function checkRules(t, step) {
       if (stats[0] !== String(yes)) problems.push(`home shows ${stats[0]} coming, database has ${yes}`);
     }
   }
+  if ((t.w.location.hash) === "#ideas" && !sheetOpen(t)) {
+    for (const b of $$(t.d, ".pinlove")) {
+      const n = db.pin_loves.filter(l => l.pin_id === b.dataset.v).length;
+      const shown = Number((b.querySelector("span") || {}).textContent || 0);
+      if (n !== shown) { problems.push(`pin heart shows ${shown}, database has ${n}`); break; }
+    }
+  }
+  const v = t.d.getElementById("viewer");
+  if (v && !v.hidden && !v.querySelector("img")) problems.push("pin viewer open with no image");
   return problems;
 }
 
