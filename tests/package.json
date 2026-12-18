@@ -1,0 +1,6 @@
+{
+  "name": "party-planner-tests",
+  "private": true,
+  "scripts": { "test": "node run.js 300" },
+  "devDependencies": { "fast-check": "^4.0.0", "jsdom": "^26.0.0" }
+}

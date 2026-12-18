@@ -1,0 +1,167 @@
+// Property-based UI tests for the Party Planner.
+// Generates random sequences of real user actions (taps, forms, filters, failures)
+// and checks rules that must hold after every step.
+const fc = require("fast-check");
+const { JSDOM, VirtualConsole } = require("jsdom");
+const fs = require("fs");
+const path = require("path");
+const { makeFake } = require("./fake-supabase");
+
+const APP = path.join(__dirname, "..");
+const html = fs.readFileSync(path.join(APP, "index.html"), "utf8").replace(/<script[^>]*src=[^>]*><\/script>/g, "").replace(/<link[^>]*>/g, "");
+const appJs = fs.readFileSync(path.join(APP, "app.js"), "utf8");
+
+const EVENT = { id: "e1", code: "GROWN7", share_key: "k".repeat(24), name: "Locally Grown", kind: "Baby shower", honoree: "Ashleigh", event_date: "2027-03-21", start_time: null, venue: null, venue_address: null, venue_lat: null, venue_lng: null, budget_cents: null };
+const seed = () => ({
+  events: [EVENT],
+  helpers: ["Ashleigh", "Jen", "Lynn", "Group"].map((name, i) => ({ id: "h" + i, event_id: "e1", name, is_owner: i === 0, sort: i })),
+  items: [
+    ["buy", "Food & drink", "Napkins", null, "Mid Feb", false], ["buy", "Decorations", "Balloons", "Lynn", "Early March", false],
+    ["do", "Planning", "DIY invites", "Ashleigh", "Early Jan", false], ["do", "Planning", "Plan games", "Ashleigh", "Early March", true],
+    ["do", "Night before", "Package favors", "Group", "Night before", false], ["bring", "Supplies", "Wine chiller", null, null, false],
+    ["bring", "Supplies", "Serving dishes", "Jen", null, false], ["bring", "Supplies", "Drink pitchers", null, null, false]
+  ].map((r, i) => ({ id: "i" + i, event_id: "e1", list: r[0], category: r[1], title: r[2], assignee: r[3], timing: r[4], done: r[5], store: null, link: null, cost_cents: null, sort: i })),
+  guests: [["Anna", "Loyd", "Yes", "Yes"], ["Karen", null, "Maybe", null], ["Rachel", "Rikard", "No", "No"], ["Jo?", null, "Maybe", null], ["Logan", "Helms", "Yes", null]]
+    .map((g, i) => ({ id: "g" + i, event_id: "e1", first_name: g[0], last_name: g[1], likely: g[2], rsvp: g[3], notes: null, sort: i })),
+  menu_items: [{ id: "m0", event_id: "e1", section: "Henri's catering", name: "Pasta salad", qty: 2, servings: "20", price_cents: 7400, notes: null, sort: 0 }, { id: "m1", event_id: "e1", section: "Drinks", name: "Ice bags", qty: 3, servings: null, price_cents: null, notes: null, sort: 1 }],
+  activities: [{ id: "a0", event_id: "e1", title: "Seeds of Wisdom", description: "Guest book", timing: "During shower", helper: null, needs_helper: true, sort: 0 }],
+  expenses: [], inspiration: [], activity: []
+});
+
+const tick = (ms = 0) => new Promise(r => setTimeout(r, ms));
+async function settle(w) { for (let i = 0; i < 6; i++) await tick(0); }
+
+async function boot() {
+  const fake = makeFake(seed());
+  const errors = [];
+  const vc = new VirtualConsole();
+  vc.on("jsdomError", e => {
+    const m = String(e && e.message || e);
+    if (/Not implemented: navigation|scrollTo/.test(m)) return;
+    errors.push(m + (e.detail ? " " + (e.detail.stack || "").split("\n").slice(0, 3).join(" | ") : ""));
+  });
+  const dom = new JSDOM(html, { runScripts: "outside-only", url: "https://ashleighs-parties.vercel.app/?k=GROWN7#home", virtualConsole: vc, pretendToBeVisual: true });
+  const w = dom.window;
+  w.scrollTo = () => {};
+  w.matchMedia = () => ({ matches: false });
+  w.supabase = { createClient: () => fake.client };
+  w.PARTY_CONFIG = { supabaseUrl: "https://example.supabase.co", supabaseKey: "pk" };
+  w.addEventListener("error", e => errors.push("window error: " + e.message));
+  w.addEventListener("unhandledrejection", e => errors.push("unhandled rejection: " + (e.reason && e.reason.stack || e.reason)));
+  w.eval(appJs);
+  await tick(20); await settle(w);
+  return { w, d: w.document, fake, errors, dom };
+}
+
+// ---------- helpers that act through the UI like a person ----------
+const $$ = (d, s) => [...d.querySelectorAll(s)];
+async function go(t, view) { t.w.location.hash = view; t.w.dispatchEvent(new t.w.HashChangeEvent("hashchange")); await settle(t.w); }
+async function click(t, el) { if (!el) return false; el.click(); await settle(t.w); return true; }
+const sheetOpen = t => !t.d.getElementById("sheet").hidden;
+async function fillAndSubmit(t, values) {
+  for (const [name, v] of Object.entries(values)) { const el = t.d.querySelector(`#sheetForm [name="${name}"]`); if (el) el.value = v; }
+  const f = t.d.getElementById("sheetForm"); if (!f) return;
+  f.dispatchEvent(new t.w.Event("submit", { cancelable: true, bubbles: true }));
+  await tick(5); await settle(t.w);
+}
+const pick = (arr, i) => arr.length ? arr[i % arr.length] : null;
+
+// ---------- arbitrary text, including things that would break HTML ----------
+const nasty = fc.constantFrom('<i class="pbt-inject">x</i>', '"><img class="pbt-inject" src=x>', "Mom's 'big' day & stuff", "  ", "😀🎉", "a".repeat(220), "Null", "undefined");
+const text = fc.oneof(fc.string({ minLength: 1, maxLength: 30 }), nasty);
+const money = fc.oneof(fc.integer({ min: 0, max: 100000 }).map(c => (c / 100).toFixed(2)), fc.constantFrom("abc", "-5", "", "$12.50", "1,200"));
+
+// ---------- actions: [description, mutates?, fn] ----------
+const actions = fc.oneof(
+  fc.constantFrom("home", "checklist", "guests", "more", "menu", "activities", "ideas", "budget").map(v => ({ name: "view " + v, run: t => go(t, v) })),
+  fc.nat().map(i => ({ name: "tick item " + i, mut: true, run: async t => { await go(t, "checklist"); return click(t, pick($$(t.d, "[data-act=tick]"), i)); } })),
+  fc.nat().map(i => ({ name: "claim " + i, mut: true, run: async t => { await go(t, "home"); return click(t, pick($$(t.d, "[data-act=claim]"), i)); } })),
+  fc.tuple(text, fc.constantFrom("buy", "do", "bring")).map(([s, l]) => ({ name: `add item ${JSON.stringify(s)} to ${l}`, mut: true, run: async t => { await go(t, "checklist"); await click(t, t.d.querySelector("[data-act=additem]")); await fillAndSubmit(t, { title: s, list: l }); return s.trim().length > 0; } })),
+  fc.tuple(fc.nat(), text, money).map(([i, s, c]) => ({ name: `edit item ${i} -> ${JSON.stringify(s)} cost ${c}`, mut: true, run: async t => { await go(t, "checklist"); if (!(await click(t, pick($$(t.d, "[data-act=item]"), i)))) return false; await fillAndSubmit(t, { title: s, cost: c }); return s.trim().length > 0; } })),
+  fc.nat().map(i => ({ name: "delete item " + i, mut: true, run: async t => { await go(t, "checklist"); if (!(await click(t, pick($$(t.d, "[data-act=item]"), i)))) return false; return click(t, t.d.querySelector("[data-act=sheetdel]")); } })),
+  fc.tuple(fc.nat(), fc.constantFrom("Yes", "No", "")).map(([i, v]) => ({ name: `rsvp guest ${i} = ${v || "clear"}`, mut: true, run: async t => { await go(t, "guests"); if (!(await click(t, pick($$(t.d, "[data-act=guest]"), i)))) return false; return click(t, t.d.querySelector(`[data-act=setrsvp][data-v="${v}"]`)); } })),
+  fc.tuple(text, text).map(([f, l]) => ({ name: `add guest ${JSON.stringify(f)} ${JSON.stringify(l)}`, mut: true, run: async t => { await go(t, "guests"); await click(t, t.d.querySelector("[data-act=addguest]")); await fillAndSubmit(t, { first_name: f, last_name: l }); return f.trim().length > 0; } })),
+  fc.tuple(text, money).map(([s, c]) => ({ name: `log expense ${JSON.stringify(s)} ${c}`, mut: true, run: async t => { await go(t, "budget"); await click(t, t.d.querySelector("[data-act=addexp]")); await fillAndSubmit(t, { item: s, cost: c }); return s.trim().length > 0 && /^\$?[\d,]*\.?\d+$/.test(c.trim()) && !c.includes("-"); } })),
+  text.map(s => ({ name: `venue typed ${JSON.stringify(s)}`, mut: true, run: async t => { await go(t, "home"); await click(t, t.d.querySelector("[data-act=venue]")); const q = t.d.getElementById("vq"); if (!q) return false; q.value = s; await click(t, t.d.querySelector("[data-act=venuetyped]") || null); return !!s.trim(); } })),
+  fc.constant({ name: "remove venue", mut: true, run: async t => { await go(t, "home"); await click(t, t.d.querySelector("[data-act=venue]")); return click(t, t.d.querySelector("[data-act=venueclear]")); } }),
+  fc.tuple(text, fc.constantFrom("2027-04-01", "", "2026-01-01")).map(([n, dte]) => ({ name: `edit details name=${JSON.stringify(n)} date=${dte}`, mut: true, run: async t => { await go(t, "more"); await click(t, t.d.querySelector("[data-act=details]")); await fillAndSubmit(t, { name: n, event_date: dte }); return n.trim().length > 0; } })),
+  fc.nat().map(i => ({ name: "help activity", mut: true, run: async t => { await go(t, "activities"); return click(t, pick($$(t.d, "[data-act=help]"), i)); } })),
+  fc.constantFrom("buy", "do", "bring").map(v => ({ name: "list " + v, run: async t => { await go(t, "checklist"); await click(t, t.d.querySelector(`[data-act=list][data-v=${v}]`)); } })),
+  fc.constantFrom("all", "mine", "open").map(v => ({ name: "filter " + v, run: async t => { await go(t, "checklist"); await click(t, t.d.querySelector(`[data-act=who][data-v=${v}]`)); } })),
+  fc.constantFrom("Ashleigh", "Jen").map(v => ({ name: "I am " + v, run: async t => { await go(t, "more"); await click(t, t.d.querySelector("[data-act=whoami]")); await click(t, t.d.querySelector(`[data-act=pickme][data-v="${v}"]`)); } })),
+  text.map(s => ({ name: `search guests ${JSON.stringify(s)}`, run: async t => { await go(t, "guests"); const q = t.d.getElementById("gq"); q.value = s; q.dispatchEvent(new t.w.Event("input", { bubbles: true })); await settle(t.w); } })),
+  fc.constant({ name: "next save fails", fail: true, run: async t => { t.fake.ctl.failNext = true; } }),
+  fc.constant({ name: "cancel any sheet", run: async t => { await click(t, t.d.querySelector("[data-act=close]")); } })
+);
+
+// ---------- rules that must always hold ----------
+function checkRules(t, step) {
+  const problems = [];
+  const app = t.d.getElementById("app");
+  const txt = app.textContent;
+  if (t.errors.length) problems.push("script error: " + t.errors.join(" ;; "));
+  if (t.d.querySelector(".pbt-inject")) problems.push("typed text was turned into HTML (injection)");
+  const typedUndefined = /undefined/.test(JSON.stringify(t.fake.db));
+  if (/\bNaN\b|\[object Object\]/.test(txt) || (!typedUndefined && /\bundefined\b/.test(txt))) {
+    const m = txt.match(/.{0,30}(NaN|undefined|\[object Object\]).{0,30}/);
+    if (m) problems.push("broken value shown: " + m[0]);
+  }
+  if (!t.d.querySelector("h1")) problems.push("page has no title");
+  const db = t.fake.db;
+  // Home stats must match the database
+  if ((t.w.location.hash || "#home") === "#home" && !sheetOpen(t)) {
+    const stats = $$(t.d, ".stat b").map(b => b.textContent);
+    if (stats.length === 3) {
+      const done = db.items.filter(i => i.done).length, total = db.items.length;
+      if (stats[1] !== `${done}/${total}`) problems.push(`home shows ${stats[1]} done, database has ${done}/${total}`);
+      const yes = db.guests.filter(g => g.rsvp === "Yes").length;
+      if (stats[0] !== String(yes)) problems.push(`home shows ${stats[0]} coming, database has ${yes}`);
+    }
+  }
+  return problems;
+}
+
+async function runSequence(seq) {
+  const t = await boot();
+  const log = [];
+  try {
+    for (const a of seq) {
+      const before = { writes: t.fake.ctl.writes, activity: t.fake.db.activity.length, failArmed: t.fake.ctl.failNext };
+      const expectedOk = await a.run(t);
+      await tick(5); await settle(t.w);
+      log.push(a.name);
+      const wrote = t.fake.ctl.writes - before.writes;
+      const p = checkRules(t, a);
+      // a successful change must leave a line in Recent activity
+      if (a.mut && wrote > 0) {
+        const logged = t.fake.db.activity.length - before.activity;
+        const realWrites = wrote - logged;
+        if (realWrites > 0 && logged === 0) p.push(`change saved but not in Recent activity (${a.name})`);
+      }
+      // a failed save must not leave the screen out of sync with the database
+      if (before.failArmed && !t.fake.ctl.failNext && wrote === 0) {
+        const toast = t.d.getElementById("toast").textContent;
+        if (!/Couldn't/.test(toast)) p.push(`failed save showed no error message (toast: "${toast}")`);
+      }
+      if (p.length) return { ok: false, problems: p, steps: log };
+    }
+  } finally { t.w.close(); }
+  return { ok: true };
+}
+
+(async () => {
+  const runs = Number(process.argv[2] || 150);
+  const found = new Map();
+  await fc.assert(fc.asyncProperty(fc.array(actions, { minLength: 1, maxLength: 18 }), async seq => {
+    const r = await runSequence(seq);
+    if (!r.ok) {
+      for (const p of r.problems) {
+        const key = p.replace(/".*?"|\d+/g, "…").slice(0, 120);
+        if (!found.has(key)) found.set(key, { example: p, steps: r.steps.slice(-6) });
+      }
+    }
+    return true; // keep exploring; we collect every distinct problem instead of stopping at the first
+  }), { numRuns: runs, seed: Number(process.argv[3] || Date.now() % 100000) });
+  console.log(`\n${runs} random sessions. Distinct problems: ${found.size}`);
+  for (const [k, v] of found) console.log(`\n• ${v.example}\n  last steps: ${v.steps.join(" → ")}`);
+})();

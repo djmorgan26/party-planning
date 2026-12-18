@@ -132,7 +132,7 @@ button.cell:active,.cell.tap:active{background:var(--fill)}
 .sheet .grab{width:36px;height:5px;border-radius:3px;background:var(--sep);margin:6px auto 0}
 @media(min-width:700px){.sheet .grab{display:none}}
 .sheet header{display:flex;align-items:center;justify-content:space-between;min-height:52px;position:sticky;top:0;background:var(--bg);z-index:1}
-.sheet header h2{font-size:17px;font-weight:600;margin:0;position:absolute;left:50%;transform:translateX(-50%);white-space:nowrap}
+.sheet header h2{font-size:17px;font-weight:600;margin:0;position:absolute;left:50%;transform:translateX(-50%);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:calc(100% - 170px);text-align:center}
 .sheet header .done{font-weight:600}
 @keyframes up{from{transform:translateY(100%)}}
 @keyframes fade{from{opacity:0}}

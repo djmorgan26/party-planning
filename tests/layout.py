@@ -1,0 +1,125 @@
+"""Layout properties for the Party Planner, checked in real Chrome.
+
+Hypothesis picks a screen width, a page, which panel is open and how long the
+names in the data are. For every combination, the page must:
+  - never scroll sideways or push anything past the right edge
+  - keep titles from running under buttons in the same row
+  - keep panel titles from overlapping Cancel / Done
+  - give tap targets at least 32px on phone-sized screens
+  - leave room so the bottom tab bar never hides the last row
+"""
+import json, os, sys, threading, http.server, functools
+from hypothesis import given, settings, strategies as st, HealthCheck, Phase
+from playwright.sync_api import sync_playwright
+
+APP = os.path.join(os.path.dirname(__file__), "..")
+FAKE = open(os.path.join(os.path.dirname(__file__), "fake-supabase.js")).read().replace("module.exports = { makeFake };", "window.makeFake = makeFake;")
+
+handler = functools.partial(http.server.SimpleHTTPRequestHandler, directory=APP)
+handler.log_message = lambda *a: None
+srv = http.server.ThreadingHTTPServer(("127.0.0.1", 0), handler)
+threading.Thread(target=srv.serve_forever, daemon=True).start()
+BASE = f"http://127.0.0.1:{srv.server_address[1]}"
+
+def seed(long):
+    L = (lambda s: s + " " + "really long wording that keeps going" * 2) if long else (lambda s: s)
+    return {
+        "events": [{"id": "e1", "code": "GROWN7", "share_key": "k" * 24, "name": L("Locally Grown"), "kind": "Baby shower", "honoree": "Ashleigh",
+                    "event_date": "2027-03-21", "start_time": None, "venue": L("Henri's Bakery & Deli") if long else None,
+                    "venue_address": "400 Active Oval, Atlanta, Georgia" if long else None, "venue_lat": None, "venue_lng": None, "budget_cents": 50000 if long else None}],
+        "helpers": [{"id": f"h{i}", "event_id": "e1", "name": n, "is_owner": i == 0, "sort": i} for i, n in enumerate(["Ashleigh", "Jen", L("Mary Brittany Schmitz"), "Group"])],
+        "items": [{"id": f"i{i}", "event_id": "e1", "list": l, "category": c, "title": L(t), "assignee": a, "timing": tm, "done": d, "store": L("Trader Joe's") if long else None,
+                   "link": None, "cost_cents": 123456 if long else None, "sort": i}
+                  for i, (l, c, t, a, tm, d) in enumerate([("buy", "Food & drink", "Napkins", None, "Mid Feb", False), ("do", "Planning", "DIY invites", "Ashleigh", "Early Jan", False),
+                                                           ("do", "Planning", "Plan games", "Ashleigh", "Early March", True), ("bring", "Supplies", "Wine chiller", None, None, False),
+                                                           ("bring", "Supplies", "Linens and table settings", "Jen", None, False)])],
+        "guests": [{"id": f"g{i}", "event_id": "e1", "first_name": f, "last_name": L(l) if l else None, "likely": lk, "rsvp": r, "notes": L("Plus one") if long else None, "sort": i}
+                   for i, (f, l, lk, r) in enumerate([("Anna", "Loyd", "Yes", "Yes"), ("Mary Brittany", "Schmitz", "Maybe", None), ("Rachel", "Rikard", "No", "No")])],
+        "menu_items": [{"id": "m0", "event_id": "e1", "section": "Henri's catering", "name": L("Tea sandwich tray, large"), "qty": 1, "servings": "100 small sandwiches", "price_cents": 10500, "notes": L("PB&J, pimento cheese, chicken salad, turkey"), "sort": 0}],
+        "activities": [{"id": "a0", "event_id": "e1", "title": L("Seeds of Wisdom"), "description": "Guests take a Polaroid and sign the guest book.", "timing": "During shower", "helper": None, "needs_helper": True, "sort": 0}],
+        "expenses": [{"id": "x0", "event_id": "e1", "item": L("Balloons"), "person": "Jen", "cost_cents": 4599, "created_at": "2026-12-18T10:00:00Z"}] if long else [],
+        "inspiration": [], "activity": [{"id": "l0", "event_id": "e1", "actor": L("Jen"), "text": L("claimed Wine chiller"), "created_at": "2026-12-18T10:00:00Z"}],
+    }
+
+CHECK = r"""
+() => {
+  const W = innerWidth, bad = [];
+  const r = el => el.getBoundingClientRect();
+  const vis = el => { const b = r(el), s = getComputedStyle(el); return b.width > 0 && b.height > 0 && s.visibility !== "hidden" && s.display !== "none"; };
+  const name = el => (el.className && typeof el.className === "string" ? "." + el.className.split(" ")[0] : el.tagName) + " '" + (el.textContent || "").trim().slice(0, 30) + "'";
+  if (document.documentElement.scrollWidth > W + 1) bad.push(`page scrolls sideways (${document.documentElement.scrollWidth}px wide on a ${W}px screen)`);
+  for (const el of document.querySelectorAll("#app *, #sheet *, #tabbar *")) {
+    if (!vis(el) || el.closest(".chips")) continue;
+    const b = r(el);
+    if (b.right > W + 1 && el.children.length === 0) { bad.push(`${name(el)} runs past the right edge`); break; }
+  }
+  const overlap = (a, b) => { const x = r(a), y = r(b); return x.left < y.right - 1 && y.left < x.right - 1 && x.top < y.bottom - 1 && y.top < x.bottom - 1; };
+  for (const cell of document.querySelectorAll(".cell")) {
+    const t = cell.querySelector(".t"); if (!t || !vis(t)) continue;
+    for (const btn of cell.querySelectorAll(".claim, .pill, .v")) if (vis(btn) && overlap(t, btn)) bad.push(`${name(t)} overlaps ${name(btn)}`);
+  }
+  const h = document.querySelector("#sheet:not([hidden]) header h2");
+  if (h) for (const btn of document.querySelectorAll("#sheet header .navbtn")) if (overlap(h, btn)) bad.push(`panel title ${name(h)} overlaps ${name(btn)}`);
+  if (W < 700) for (const el of document.querySelectorAll("#app [data-act], #sheet [data-act], #tabbar a")) {
+    if (!vis(el) || el.closest(".flow")) continue;
+    const b = r(el); if (b.height < 32) bad.push(`tap target too small: ${name(el)} is ${Math.round(b.height)}px tall`);
+  }
+  const tab = document.querySelector("#tabbar"); const page = document.querySelector(".page");
+  if (W < 1000 && tab && page && !document.querySelector("#sheet:not([hidden])")) {
+    const pad = parseFloat(getComputedStyle(page).paddingBottom), th = r(tab).height;
+    if (pad < th) bad.push(`bottom tab bar (${Math.round(th)}px) can hide the last row (page leaves ${Math.round(pad)}px)`);
+  }
+  return [...new Set(bad)].slice(0, 6);
+}
+"""
+
+pw = sync_playwright().start()
+browser = pw.chromium.launch(executable_path=os.environ.get("CHROME_PATH") or None, args=["--no-sandbox"])
+FOUND = {}
+
+VIEWS = ["home", "checklist", "guests", "more", "menu", "activities", "ideas", "budget"]
+SHEETS = {"none": None, "item": "[data-act=item]", "guest": "[data-act=guest]", "details": "[data-act=details]", "share": "[data-act=share]",
+          "newparty": "[data-act=newparty]", "venue": "[data-act=venue]", "who": "[data-act=whoami]", "expense": "[data-act=addexp]"}
+
+@settings(max_examples=int(sys.argv[1]) if len(sys.argv) > 1 else 120, deadline=None, suppress_health_check=list(HealthCheck), phases=[Phase.generate])
+@given(width=st.integers(320, 1440), view=st.sampled_from(VIEWS), sheet=st.sampled_from(list(SHEETS)), long=st.booleans(), named=st.booleans())
+def test_layout(width, view, sheet, long, named):
+    ctx = browser.new_context(viewport={"width": width, "height": 860}, device_scale_factor=1, is_mobile=width < 700, has_touch=width < 700)
+    page = ctx.new_page()
+    page.route("**/*", lambda route: route.abort() if not route.request.url.startswith(BASE) else route.continue_())
+    page.add_init_script(FAKE + f"""
+      const __f = makeFake({json.dumps(seed(long))});
+      window.supabase = {{ createClient: () => __f.client }};
+      {'localStorage.setItem("pp-me:e1", "Jen");' if named else ''}
+    """)
+    page.add_init_script("window.addEventListener('DOMContentLoaded',()=>{window.PARTY_CONFIG={supabaseUrl:'https://example.supabase.co',supabaseKey:'pk'}})")
+    page.goto(f"{BASE}/index.html?k=GROWN7#{view}")
+    page.wait_for_selector("h1", timeout=5000)
+    page.wait_for_timeout(150)
+    if not named:  # first visit shows the name picker; close it unless we are testing it
+        if sheet != "who": page.evaluate("document.querySelector('[data-act=close]')?.click()")
+    sel = SHEETS[sheet]
+    if sel:
+        target = sel
+        if sheet in ("item", "guest", "expense"):
+            page.evaluate(f"location.hash = '{ {'item': 'checklist', 'guest': 'guests', 'expense': 'budget'}[sheet] }'")
+            page.wait_for_timeout(80)
+        if sheet in ("details", "share", "newparty", "who"):
+            page.evaluate("location.hash='more'"); page.wait_for_timeout(80)
+        if sheet == "venue":
+            page.evaluate("location.hash='home'"); page.wait_for_timeout(80)
+        page.evaluate(f"document.querySelector('{target}')?.click()")
+        page.wait_for_timeout(120)
+    problems = page.evaluate(CHECK)
+    for p in problems:
+        key = "".join(ch for ch in p if not ch.isdigit())[:90]
+        FOUND.setdefault(key, (p, dict(width=width, view=view, sheet=sheet, long=long)))
+    ctx.close()
+
+try:
+    test_layout()
+finally:
+    print(f"\nDistinct layout problems: {len(FOUND)}")
+    for k, (p, ex) in FOUND.items():
+        print(f"• {p}\n  e.g. {ex}")
+    browser.close(); pw.stop(); srv.shutdown()

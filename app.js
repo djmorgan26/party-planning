@@ -10,7 +10,7 @@ const $ = (s, r = document) => r.querySelector(s);
 const app = $("#app");
 const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 const money = c => "$" + ((c || 0) / 100).toLocaleString("en-US", { minimumFractionDigits: (c % 100) ? 2 : 0, maximumFractionDigits: 2 });
-const toCents = v => { const n = parseFloat(String(v).replace(/[$,\s]/g, "")); return isFinite(n) && n >= 0 ? Math.round(n * 100) : null; };
+const toCents = v => { const t = String(v ?? "").replace(/[$,\s]/g, ""); if (!/^\d*\.?\d+$/.test(t)) return null; const n = parseFloat(t); return isFinite(n) ? Math.round(n * 100) : null; };
 const MS = 864e5;
 const store = {
   get(k) { try { return localStorage.getItem(k); } catch { return null; } },
@@ -252,9 +252,10 @@ function runVenueSearch(q) {
 const typedRow = q => `<li><button type="button" class="cell tap" data-act="venuetyped" data-v="${esc(q)}"><span class="main"><span class="t">Use “${esc(q)}”</span><span class="s"><span>Save as typed, without a map</span></span></span></button></li>`;
 async function saveVenue(v) {
   closeSheet();
+  const before = S.event.venue;
   if (await updateEvent({ venue: v.name, venue_address: v.addr || null, venue_lat: v.lat ?? null, venue_lng: v.lng ?? null })) {
     toast(v.name ? "Venue saved" : "Venue removed");
-    if (v.name) log(`set the venue to ${v.name}`);
+    log(v.name ? `set the venue to ${v.name}` : `removed the venue${before ? ` (${before})` : ""}`);
   }
 }
 function ago(ts) {
@@ -407,6 +408,8 @@ async function remove(key, id) {
   const [row] = S[key].splice(idx, 1); render();
   const { error } = await db.from(TABLES[key]).delete().eq("id", id);
   if (error) { S[key].splice(idx, 0, row); render(); toast("Couldn't delete. Try again."); return false; }
+  const label = row.title || row.name || row.item || row.caption || [row.first_name, row.last_name].filter(Boolean).join(" ");
+  if (label) log(key === "guests" ? `removed ${label} from the guest list` : `deleted ${label}`);
   return true;
 }
 async function updateEvent(patch) {
@@ -430,8 +433,10 @@ function itemSheet(i) {
         const title = clean(fd.get("title")); if (!title) { toast("Give the item a name."); return false; }
         const link = clean(fd.get("link"));
         if (link && !/^https:\/\//.test(link)) { toast("Links need to start with https://"); return false; }
-        const row = { title, list: fd.get("list"), category: clean(fd.get("category")), assignee: clean(fd.get("assignee")), timing: clean(fd.get("timing")), store: clean(fd.get("store")), link, cost_cents: toCents(fd.get("cost")) };
-        return isNew ? insert("items", row) : update("items", i.id, row);
+        const cost = toCents(fd.get("cost")); if (clean(fd.get("cost")) && cost == null) { toast("Cost needs to be a number, like 12.50"); return false; }
+        const row = { title, list: fd.get("list"), category: clean(fd.get("category")), assignee: clean(fd.get("assignee")), timing: clean(fd.get("timing")), store: clean(fd.get("store")), link, cost_cents: cost };
+        if (isNew) return insert("items", row);
+        const ok = await update("items", i.id, row); if (ok) log(`edited ${row.title}`); return ok;
       },
       del: isNew ? null : { label: "Delete item", run: () => remove("items", i.id) }
     });
@@ -463,6 +468,7 @@ function menuSheet(m) {
       onDone: async fd => {
         const name = clean(fd.get("name")); if (!name) { toast("Give it a name."); return false; }
         const q = parseFloat(fd.get("qty"));
+        if (clean(fd.get("price")) && toCents(fd.get("price")) == null) { toast("Price needs to be a number, like 74"); return false; }
         const row = { name, section: clean(fd.get("section")) || "Food", qty: isFinite(q) ? q : null, servings: clean(fd.get("servings")), price_cents: toCents(fd.get("price")), notes: clean(fd.get("notes")) };
         return isNew ? insert("menu", row) : update("menu", m.id, row);
       },
@@ -520,7 +526,9 @@ function detailsSheet() {
     {
       onDone: async fd => {
         const name = clean(fd.get("name")); if (!name) { toast("The party needs a name."); return false; }
-        return updateEvent({ name, kind: clean(fd.get("kind")) || "Party", honoree: clean(fd.get("honoree")), event_date: clean(fd.get("event_date")), start_time: clean(fd.get("start_time")), budget_cents: toCents(fd.get("budget")) });
+        const ok = await updateEvent({ name, kind: clean(fd.get("kind")) || "Party", honoree: clean(fd.get("honoree")), event_date: clean(fd.get("event_date")), start_time: clean(fd.get("start_time")), budget_cents: toCents(fd.get("budget")) });
+        if (ok) log("updated the party details");
+        return ok;
       }
     });
 }
@@ -577,7 +585,7 @@ document.addEventListener("click", async ev => {
   switch (b.dataset.act) {
     case "close": closeSheet(); break;
     case "sheetdel": { const run = sheetDel; closeSheet(); if (run) { const ok = await run(); if (ok) toast("Deleted"); } break; }
-    case "tick": { const i = find("items", id); if (i && await update("items", id, { done: !i.done }) && i.done) log(`checked off ${i.title}`); break; }
+    case "tick": { const i = find("items", id); if (i && await update("items", id, { done: !i.done })) log(i.done ? `checked off ${i.title}` : `unchecked ${i.title}`); break; }
     case "claim": {
       if (!me) { whoSheet(true); break; }
       const i = find("items", id); const prev = i.assignee; i.assignee = me; render();
@@ -595,7 +603,7 @@ document.addEventListener("click", async ev => {
     case "gseg": ui.gseg = v; render(); break;
     case "guest": guestSheet(find("guests", id)); break;
     case "addguest": guestSheet(null); break;
-    case "setrsvp": { closeSheet(); const g = find("guests", id); if (await update("guests", id, { rsvp: v || null }) && v) log(`marked ${g.first_name} ${g.last_name || ""}`.trim() + (v === "Yes" ? " as coming" : " as can't come")); break; }
+    case "setrsvp": { closeSheet(); const g = find("guests", id); const who = `${g.first_name} ${g.last_name || ""}`.trim(); if (await update("guests", id, { rsvp: v || null })) log(v ? `marked ${who} as ${v === "Yes" ? "coming" : "can't come"}` : `cleared ${who}'s RSVP`); break; }
     case "menuitem": menuSheet(find("menu", id)); break;
     case "addmenu": menuSheet(null); break;
     case "act": actSheet(find("acts", id)); break;
