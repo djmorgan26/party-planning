@@ -1,0 +1,14 @@
+{
+  "name": "Party Planner",
+  "short_name": "Party",
+  "display": "standalone",
+  "background_color": "#F7F1F2",
+  "theme_color": "#F7F1F2",
+  "icons": [
+    {
+      "src": "/icon-180.png",
+      "sizes": "180x180",
+      "type": "image/png"
+    }
+  ]
+}

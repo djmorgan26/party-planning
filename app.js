@@ -1,0 +1,533 @@
+/* Party Planner — vanilla JS app on Supabase.
+   Access model: each event has a secret share key. The link /?k=KEY is the
+   invitation; the key rides along on every request as x-event-key and the
+   database's row-level security only returns that event's rows. */
+(() => {
+"use strict";
+
+const CFG = window.PARTY_CONFIG || {};
+const $ = (s, r = document) => r.querySelector(s);
+const app = $("#app");
+const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+const money = c => "$" + ((c || 0) / 100).toLocaleString("en-US", { minimumFractionDigits: (c % 100) ? 2 : 0, maximumFractionDigits: 2 });
+const toCents = v => { const n = parseFloat(String(v).replace(/[$,\s]/g, "")); return isFinite(n) && n >= 0 ? Math.round(n * 100) : null; };
+const MS = 864e5;
+const store = {
+  get(k) { try { return localStorage.getItem(k); } catch { return null; } },
+  set(k, v) { try { v == null ? localStorage.removeItem(k) : localStorage.setItem(k, v); } catch {} }
+};
+
+/* ---------- Access key ---------- */
+const params = new URLSearchParams(location.search);
+let eventKey = params.get("k") || store.get("pp-key");
+if (params.get("k")) store.set("pp-key", params.get("k"));
+if (eventKey && !params.get("k")) history.replaceState(null, "", "?k=" + encodeURIComponent(eventKey) + location.hash);
+
+let db = null;
+if (eventKey && window.supabase) {
+  db = window.supabase.createClient(CFG.supabaseUrl, CFG.supabaseKey, {
+    global: { headers: { "x-event-key": eventKey } },
+    auth: { persistSession: false, autoRefreshToken: false, detectSessionInUrl: false }
+  });
+}
+
+/* ---------- State ---------- */
+const S = { event: null, helpers: [], items: [], guests: [], menu: [], acts: [], exp: [], insp: [] };
+const ui = { list: "do", who: "all", gseg: "all", gq: "" };
+let me = null;
+
+const TABLES = { helpers: "helpers", items: "items", guests: "guests", menu: "menu_items", acts: "activities", exp: "expenses", insp: "inspiration" };
+
+async function loadAll() {
+  const q = (t, order = "sort") => db.from(t).select("*").order(order, { ascending: true });
+  const [ev, h, it, g, m, a, x, i] = await Promise.all([
+    db.from("events").select("*").limit(1).maybeSingle(),
+    q("helpers"), q("items"), q("guests"), q("menu_items"), q("activities"),
+    q("expenses", "created_at"), q("inspiration")
+  ]);
+  const err = [ev, h, it, g, m, a, x, i].find(r => r.error);
+  if (err) throw err.error;
+  if (!ev.data) throw new Error("not-found");
+  S.event = ev.data; S.helpers = h.data; S.items = it.data; S.guests = g.data;
+  S.menu = m.data; S.acts = a.data; S.exp = x.data; S.insp = i.data;
+  me = store.get("pp-me:" + S.event.id);
+}
+
+/* ---------- Dates ---------- */
+const MON = { jan: 0, feb: 1, mar: 2, apr: 3, may: 4, jun: 5, jul: 6, aug: 7, sep: 8, oct: 9, nov: 10, dec: 11 };
+function evDate() { const d = S.event?.event_date; if (!d) return null; const [y, m, dd] = d.split("-").map(Number); return new Date(y, m - 1, dd); }
+function today() { const n = new Date(); return new Date(n.getFullYear(), n.getMonth(), n.getDate()); }
+function dueOf(w) {
+  const D = evDate(); if (!D || !w) return null; const s = w.toLowerCase();
+  if (s.includes("night before")) return new Date(D - MS);
+  if (s.includes("morning of") || s.includes("day of")) return D;
+  if (s.includes("week before")) return new Date(D - 7 * MS);
+  const ms = [...s.matchAll(/(early|mid|late)?\s*(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)/g)]; if (!ms.length) return null;
+  const m = ms[ms.length - 1], mo = MON[m[2]]; let y = D.getFullYear(); if (mo > D.getMonth()) y--;
+  const last = new Date(y, mo + 1, 0).getDate(), day = m[1] === "early" ? 7 : m[1] === "mid" ? 15 : last;
+  const r = new Date(y, mo, day); return r > D ? D : r;
+}
+const short = d => d.toLocaleDateString("en-US", { month: "short", day: "numeric" });
+function whenText(w) {
+  if (!w) return "";
+  const d = dueOf(w); if (!d) return esc(w);
+  const n = Math.round((d - today()) / MS);
+  const rel = n < 0 ? "past due" : n === 0 ? "today" : n === 1 ? "tomorrow" : n <= 14 ? `in ${n} days` : "";
+  return `${esc(w)}, ${short(d)}${rel ? ` <span class="soon">${rel}</span>` : ""}`;
+}
+function fmtTime(t) { if (!t) return ""; const [h, m] = t.split(":").map(Number); return new Date(2000, 0, 1, h, m).toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit" }); }
+
+/* ---------- Icons ---------- */
+const I = {
+  home: '<path d="M3.5 11.2 12 4l8.5 7.2V20a1 1 0 0 1-1 1H15v-6H9v6H4.5a1 1 0 0 1-1-1z"/>',
+  list: '<circle cx="5" cy="6.5" r="1.4"/><circle cx="5" cy="12" r="1.4"/><circle cx="5" cy="17.5" r="1.4"/><path d="M9.5 6.5H20M9.5 12H20M9.5 17.5H20"/>',
+  guests: '<circle cx="9" cy="8.5" r="3.5"/><path d="M2.5 20c.7-3.6 3.3-5.6 6.5-5.6s5.8 2 6.5 5.6"/><path d="M16 5.2a3.3 3.3 0 0 1 0 6.4M18 14.8c1.9.8 3.1 2.6 3.5 5.2"/>',
+  more: '<circle cx="5.5" cy="12" r="1.6"/><circle cx="12" cy="12" r="1.6"/><circle cx="18.5" cy="12" r="1.6"/>',
+  menu: '<path d="M7 3v8M5 3v5a2 2 0 0 0 4 0V3M7 11v10M17 21V3c-2.2 1.2-3.5 4-3.5 7.5H17"/>',
+  flower: '<circle cx="12" cy="9" r="2.2"/><path d="M12 6.8c0-2.5 2.6-3.6 3.6-1.6.9 1.9-1.4 3.8-3.6 3.8M14.2 9c2.5 0 3.6 2.6 1.6 3.6-1.9.9-3.8-1.4-3.8-3.6M12 11.2c0 2.5-2.6 3.6-3.6 1.6-.9-1.9 1.4-3.8 3.6-3.8M9.8 9C7.3 9 6.2 6.4 8.2 5.4c1.9-.9 3.8 1.4 3.8 3.6M12 13v8M12 18c-2-2.4-4.4-2.6-5.5-2 1 2.2 3 2.8 5.5 2zM12 17c2-2.4 4.4-2.6 5.5-2-1 2.2-3 2.8-5.5 2z"/>',
+  photo: '<rect x="3" y="5" width="18" height="14" rx="2.5"/><circle cx="9" cy="10" r="1.8"/><path d="m4 17 5-4.5 4 3.5 3-2.5 4 3.5"/>',
+  wallet: '<rect x="3" y="6" width="18" height="13" rx="2.5"/><path d="M3 10h18M16 14.5h2"/>',
+  cal: '<rect x="3.5" y="5" width="17" height="15" rx="2.5"/><path d="M3.5 9.5h17M8 3v4M16 3v4"/>',
+  share: '<path d="M12 3v12M7.5 7.5 12 3l4.5 4.5M5 12v7a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-7"/>',
+  person: '<circle cx="12" cy="8" r="4"/><path d="M4 21c1-4.3 4.2-6.5 8-6.5s7 2.2 8 6.5"/>',
+  chev: '<path d="m9 5 7 7-7 7"/>',
+  search: '<circle cx="11" cy="11" r="6.5"/><path d="m20 20-4.2-4.2"/>',
+  check: '<path d="m5 12.5 4.2 4.2L19 7"/>'
+};
+const svg = (p, w = 2) => `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="${w}" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${p}</svg>`;
+const chev = `<span class="chev">${svg(I.chev, 2.4).replace("<svg", '<svg width="14" height="14"')}</span>`;
+
+/* ---------- Shell ---------- */
+const TABS = [["home", "Home", I.home], ["checklist", "Checklist", I.list], ["guests", "Guests", I.guests], ["menu", "Menu", I.menu, 1], ["activities", "Activities", I.flower, 1], ["ideas", "Ideas", I.photo, 1], ["budget", "Budget", I.wallet, 1], ["more", "More", I.more]];
+const SUB = { menu: "more", activities: "more", ideas: "more", budget: "more" };
+function route() { const h = location.hash.slice(1); return VIEWS[h] ? h : "home"; }
+
+function page(title, body, { left = "", right = "" } = {}) {
+  return `<div class="page"><div class="navbar"><span>${left}</span><span class="small">${esc(title)}</span><span>${right}</span></div>
+  <h1 class="large">${esc(title)}</h1>${body}</div>`;
+}
+const back = `<a class="navbtn" href="#more">${svg('<path d="m15 5-7 7 7 7"/>', 2.6).replace("<svg", '<svg width="20" height="20"')}More</a>`;
+const addBtn = act => `<button class="navbtn add" data-act="${act}" aria-label="Add">+</button>`;
+const group = (h, inner, foot = "") => `<section class="group">${h ? `<h2>${h}</h2>` : ""}<ul class="cells">${inner}</ul>${foot ? `<p class="foot">${foot}</p>` : ""}</section>`;
+const emptyCell = (b, t) => `<li class="empty"><b>${b}</b>${t}</li>`;
+
+function render() {
+  const r = route(), tab = SUB[r] || r;
+  $("#tabbar").hidden = false;
+  $("#tabbar").innerHTML = TABS.map(t => `<a href="#${t[0]}" class="${t[3] ? "wide" : ""}${t[0] === "more" && SUB[r] ? " sub-current" : ""}"${t[0] === r ? ' aria-current="page"' : ""}>${svg(t[2], 1.8)}${t[1]}</a>`).join("");
+  app.innerHTML = VIEWS[r]();
+  onScroll();
+  if (r === "ideas") buildPins();
+}
+function onScroll() { const n = $(".navbar"); if (n) n.classList.toggle("scrolled", scrollY > 36); }
+addEventListener("scroll", onScroll, { passive: true });
+
+/* ---------- Item cells ---------- */
+const helperName = n => n || "";
+function itemCell(i, opts = {}) {
+  const sub = [];
+  sub.push(i.assignee ? `<span class="who">${esc(i.assignee)}</span>` : `<span class="open">Unclaimed</span>`);
+  if (i.timing) sub.push(`<span>${whenText(i.timing)}</span>`);
+  if (opts.store !== false && i.store) sub.push(`<span>${esc(i.store)}</span>`);
+  if (i.cost_cents != null) sub.push(`<span>${money(i.cost_cents)}</span>`);
+  return `<li class="cell${i.done ? " done" : ""}">
+    <button class="checkhit" data-act="tick" data-id="${i.id}" aria-label="${i.done ? "Mark not done" : "Mark done"}: ${esc(i.title)}"><span class="check" aria-pressed="${i.done}">${svg(I.check, 3).replace("<svg", '<svg width="14" height="14"')}</span></button>
+    <button class="main" data-act="item" data-id="${i.id}" style="text-align:left"><span class="t">${esc(i.title)}</span><span class="s">${sub.join("")}</span></button>
+    ${!i.assignee && !i.done && me ? `<button class="claim" data-act="claim" data-id="${i.id}">Claim</button>` : ""}
+  </li>`;
+}
+
+/* ---------- Views ---------- */
+function home() {
+  const D = evDate(), its = S.items, done = its.filter(i => i.done).length, pct = its.length ? done / its.length : 0;
+  const days = D ? Math.round((D - today()) / MS) : null;
+  const g = S.guests, yes = g.filter(x => x.rsvp === "Yes").length, no = g.filter(x => x.rsvp === "No").length;
+  const spent = S.exp.reduce((s, e) => s + e.cost_cents, 0) + S.menu.reduce((s, m) => s + (m.price_cents || 0), 0);
+  const up = its.filter(i => !i.done && dueOf(i.timing)).sort((a, b) => dueOf(a.timing) - dueOf(b.timing)).slice(0, 5);
+  const mine = me ? its.filter(i => i.assignee === me && !i.done) : [];
+  const open = its.filter(i => !i.assignee && !i.done && i.list === "bring");
+  const helpActs = S.acts.filter(a => a.needs_helper && !a.helper);
+  const C = 2 * Math.PI * 50;
+  const e = S.event;
+  const hero = `<section class="hero">
+    <div class="ring" role="img" aria-label="${Math.round(pct * 100)}% of the checklist done">
+      <svg viewBox="0 0 112 112"><circle cx="56" cy="56" r="50" fill="none" stroke="var(--petal)" stroke-width="10"/><circle cx="56" cy="56" r="50" fill="none" stroke="var(--rose)" stroke-width="10" stroke-linecap="round" stroke-dasharray="${C}" stroke-dashoffset="${C * (1 - pct)}"/></svg>
+      <div class="n">${D ? `<b>${Math.max(days, 0)}</b><span>${days === 1 ? "day to go" : "days to go"}</span>` : `<b>—</b><span>no date yet</span>`}</div>
+    </div>
+    <div>
+      <div class="kind">${esc(e.kind)}${e.honoree ? ` for ${esc(e.honoree)}` : ""}</div>
+      <h2>${esc(e.name)}</h2>
+      <div class="facts">
+        ${D ? `<span>${D.toLocaleDateString("en-US", { weekday: "long", month: "long", day: "numeric" })}${e.start_time ? ` at ${fmtTime(e.start_time)}` : ""}</span>` : `<button class="add-inline" data-act="details">Add the date</button>`}
+        ${D && !e.start_time ? `<button class="add-inline" data-act="details">Add a start time</button>` : ""}
+        ${e.venue ? `<span>${esc(e.venue)}</span>` : `<button class="add-inline" data-act="details">Add the venue</button>`}
+      </div>
+    </div>
+  </section>`;
+  const stats = `<div class="stats">
+    <a class="stat" href="#guests" style="color:inherit;text-decoration:none"><b>${yes}</b><span>coming</span><div class="meter"><i style="width:${yes / g.length * 100}%;background:var(--sage)"></i><i style="width:${no / g.length * 100}%;background:#D9CDD1"></i></div></a>
+    <a class="stat" href="#checklist" style="color:inherit;text-decoration:none"><b>${done}/${its.length}</b><span>done</span><div class="meter"><i style="width:${pct * 100}%;background:var(--rose)"></i></div></a>
+    <a class="stat" href="#budget" style="color:inherit;text-decoration:none"><b>${money(spent)}</b><span>spent so far</span></a>
+  </div>`;
+  return page(me ? `Hi, ${me}` : "Party Planner", hero + stats + `<div class="cols"><div>` +
+    group("Up next", up.length ? up.map(i => itemCell(i, { store: false })).join("") : emptyCell(D ? "Nothing dated is left" : "No date yet", D ? "Everything with a deadline is done." : "Add the party date to see what's due when.")) +
+    `</div><div>` + (me ? group("Your list", mine.length ? mine.slice(0, 6).map(i => itemCell(i, { store: false })).join("") : emptyCell("Nothing on your list", "Claim something below or on the checklist."), mine.length > 6 ? `<a href="#checklist" data-act="mine">See all ${mine.length}</a>` : "") : "") +
+    group("Still needs someone", (open.map(i => itemCell(i, { store: false })).join("") + helpActs.map(a => `<li class="cell"><div class="main"><span class="t">Help with ${esc(a.title)}</span><span class="s"><span>${esc(a.timing || "")}</span></span></div>${me ? `<button class="claim" data-act="help" data-id="${a.id}">I'll help</button>` : ""}</li>`).join("")) || emptyCell("Everything's covered", "Every item to bring has an owner.")) + `</div></div>`
+  );
+}
+
+function checklist() {
+  const LISTS = [["buy", "To buy"], ["do", "To do"], ["bring", "To bring"]];
+  let its = S.items.filter(i => i.list === ui.list);
+  if (ui.who === "mine") its = its.filter(i => i.assignee === me);
+  if (ui.who === "open") its = its.filter(i => !i.assignee && !i.done);
+  const cats = []; its.forEach(i => { const k = i.category || "Other"; let c = cats.find(x => x.k === k); if (!c) cats.push(c = { k, l: [] }); c.l.push(i); });
+  const all = S.items.filter(i => i.list === ui.list), d = all.filter(i => i.done).length;
+  return page("Checklist", `
+    <div class="seg" role="group" aria-label="List">${LISTS.map(l => `<button data-act="list" data-v="${l[0]}" aria-pressed="${ui.list === l[0]}">${l[1]}</button>`).join("")}</div>
+    <div class="chips" role="group" aria-label="Filter">${[["all", "Everything"], ["mine", "Mine"], ["open", "Unclaimed"]].filter(c => c[0] !== "mine" || me).map(c => `<button data-act="who" data-v="${c[0]}" aria-pressed="${ui.who === c[0]}">${c[1]}</button>`).join("")}</div>
+    <p class="lede">${d} of ${all.length} done</p>
+    ${cats.length ? cats.map(c => group(esc(c.k), c.l.map(i => itemCell(i)).join(""))).join("") : group("", emptyCell(ui.who === "mine" ? "Nothing here is yours yet" : ui.who === "open" ? "Everything has an owner" : "This list is empty", "Tap + to add an item."))}
+  `, { right: addBtn("additem") });
+}
+
+function guestCells() {
+  const q = ui.gq.trim().toLowerCase();
+  let g = S.guests.filter(x => (x.first_name + " " + (x.last_name || "")).toLowerCase().includes(q));
+  if (ui.gseg === "wait") g = g.filter(x => !x.rsvp);
+  if (ui.gseg === "yes") g = g.filter(x => x.rsvp === "Yes");
+  if (ui.gseg === "no") g = g.filter(x => x.rsvp === "No");
+  return g.map(x => {
+    const p = x.rsvp === "Yes" ? ["yes", "Coming"] : x.rsvp === "No" ? ["no", "Can't come"] : ["wait", "No reply"];
+    return `<li><button class="cell tap" data-act="guest" data-id="${x.id}"><span class="main"><span class="t">${esc(x.first_name)} ${esc(x.last_name || "")}</span><span class="s">${x.likely ? `<span>Likely: ${esc(x.likely.toLowerCase())}</span>` : ""}${x.notes ? `<span>${esc(x.notes)}</span>` : ""}</span></span><span class="pill ${p[0]}">${p[1]}</span></button></li>`;
+  }).join("") || emptyCell("No guests match", q ? "Try a different name." : "Nobody in this group yet.");
+}
+function guests() {
+  const g = S.guests, yes = g.filter(x => x.rsvp === "Yes").length, no = g.filter(x => x.rsvp === "No").length, likely = g.filter(x => x.likely === "Yes").length;
+  return page("Guests", `
+    <p class="lede">${g.length} invited, ${yes} coming, ${no} can't. Ashleigh expects about ${likely}.</p>
+    <div class="seg" role="group" aria-label="Show">${[["all", "All"], ["wait", "No reply"], ["yes", "Coming"], ["no", "Can't"]].map(s => `<button data-act="gseg" data-v="${s[0]}" aria-pressed="${ui.gseg === s[0]}">${s[1]}</button>`).join("")}</div>
+    <label class="search">${svg(I.search).replace("<svg", '<svg width="18" height="18"')}<input id="gq" type="search" placeholder="Search" value="${esc(ui.gq)}" autocomplete="off" aria-label="Search guests"></label>
+    <section class="group"><ul class="cells" id="glist">${guestCells()}</ul></section>
+  `, { right: addBtn("addguest") });
+}
+
+function more() {
+  const row = (href, icon, color, t, v = "") => `<li><a class="cell tap indent" href="${href}" style="color:inherit;text-decoration:none"><span class="icon" style="background:${color}">${svg(icon)}</span><span class="main"><span class="t">${t}</span></span>${v ? `<span class="v">${v}</span>` : ""}${chev}</a></li>`;
+  const btn = (act, icon, color, t, v = "") => `<li><button class="cell tap indent" data-act="${act}"><span class="icon" style="background:${color}">${svg(icon)}</span><span class="main"><span class="t">${t}</span></span>${v ? `<span class="v">${esc(v)}</span>` : ""}${chev}</button></li>`;
+  return page("More",
+    group("", row("#menu", I.menu, "#E88AA0", "Menu", S.menu.length) + row("#activities", I.flower, "#B99BD8", "Activities", S.acts.length) + row("#ideas", I.photo, "#F0A86E", "Ideas", S.insp.length || "") + row("#budget", I.wallet, "#8FB08A", "Budget")) +
+    group("", btn("details", I.cal, "#E0607E", "Event details") + btn("share", I.share, "#7AA7E0", "Share with helpers") + btn("whoami", I.person, "#A09398", "You're using this as", me || "Not set"))
+  );
+}
+
+function menu() {
+  const secs = []; S.menu.forEach(m => { let s = secs.find(x => x.k === m.section); if (!s) secs.push(s = { k: m.section, l: [] }); s.l.push(m); });
+  return page("Menu", secs.length ? secs.map(s => {
+    const tot = s.l.reduce((a, m) => a + (m.price_cents || 0), 0);
+    return group(esc(s.k), s.l.map(m => `<li><button class="cell tap" data-act="menuitem" data-id="${m.id}"><span class="main"><span class="t">${esc(m.name)}</span>${m.servings || m.notes ? `<span class="s">${m.servings ? `<span>Serves ${esc(m.servings)}</span>` : ""}${m.notes ? `<span>${esc(m.notes)}</span>` : ""}</span>` : ""}</span><span class="v">${m.price_cents != null ? money(m.price_cents) : m.qty != null ? "× " + Number(m.qty) : ""}</span></button></li>`).join(""), tot ? `${money(tot)} as listed` : "");
+  }).join("") : group("", emptyCell("No menu yet", "Tap + to add food and drinks.")), { left: back, right: addBtn("addmenu") });
+}
+
+function activities() {
+  const night = S.items.filter(i => (i.timing || "").toLowerCase().includes("night before")).map(i => i.title);
+  const flow = [["Night before", night.join(", ")], ["Morning of", S.items.filter(i => (i.timing || "").toLowerCase().includes("morning of")).map(i => i.title).join(", ")]]
+    .concat(S.acts.map(a => [a.timing || "During the party", a.title])).filter(f => f[1]);
+  return page("Activities", (S.acts.length ? S.acts.map(a => `<section class="group"><ul class="cells">
+    <li><button class="cell tap" data-act="act" data-id="${a.id}"><span class="main"><span class="s"><span class="soon">${esc(a.timing || "")}</span></span><span class="t" style="font-weight:600">${esc(a.title)}</span><span class="desc">${esc(a.description || "")}</span></span></button></li>
+    ${a.helper ? `<li class="cell"><span class="main"><span class="s">Helper</span><span class="t">${esc(a.helper)}</span></span></li>` : a.needs_helper ? `<li class="cell"><span class="main"><span class="t open">Needs a helper</span></span>${me ? `<button class="claim" data-act="help" data-id="${a.id}">I'll help</button>` : ""}</li>` : ""}
+  </ul></section>`).join("") : group("", emptyCell("No activities yet", "Tap + to add a game or station."))) +
+  group("Order of the day", `<li><ol class="flow">${flow.map(f => `<li><span><b style="font-weight:600">${esc(f[0])}</b><br><span style="color:var(--mute);font-size:15px">${esc(f[1])}</span></span></li>`).join("")}</ol></li>`, evDate() && S.event.start_time ? "" : "Exact times appear once there's a start time."), { left: back, right: addBtn("addact") });
+}
+
+function ideas() {
+  return page("Ideas", `<p class="lede">Pinterest boards and inspiration links for the look of the party.</p>` +
+    (S.insp.length ? S.insp.map(x => {
+      const board = /^https:\/\/([a-z]+\.)?pinterest\.[a-z.]+\/[^/]+\/[^/]+\/?/.test(x.url) && !/\/pin\//.test(x.url);
+      return `<section class="group">${board ? `<div class="pin-wrap"><a data-pin-do="embedBoard" data-pin-board-width="600" data-pin-scale-height="260" data-pin-scale-width="90" href="${esc(x.url)}"></a></div>` : ""}<ul class="cells"><li><button class="cell tap" data-act="insp" data-id="${x.id}"><span class="main"><span class="t">${esc(x.caption || "Inspiration link")}</span><span class="s"><span>${esc(x.url.replace(/^https:\/\//, "").slice(0, 48))}</span></span></span>${chev}</button></li></ul></section>`;
+    }).join("") : group("", emptyCell("No boards yet", "Tap + and paste a Pinterest board link. It shows up here for everyone."))), { left: back, right: addBtn("addinsp") });
+}
+
+function budget() {
+  const menuCost = S.menu.reduce((s, m) => s + (m.price_cents || 0), 0);
+  const spent = S.exp.reduce((s, e) => s + e.cost_cents, 0) + menuCost;
+  const b = S.event.budget_cents, by = {};
+  S.exp.forEach(e => { const k = e.person || "Not set"; by[k] = (by[k] || 0) + e.cost_cents; });
+  return page("Budget", `
+    <section class="hero" style="grid-template-columns:1fr">
+      <div><div class="kind">Spent so far</div><h2 style="font-size:34px">${money(spent)}</h2>
+      ${b ? `<p>${spent <= b ? `${money(b - spent)} left of ${money(b)}` : `${money(spent - b)} over the ${money(b)} budget`}</p><div class="meter" style="height:8px"><i style="width:${Math.min(spent / b, 1) * 100}%;background:${spent <= b ? "var(--sage)" : "var(--rose)"}"></i></div>` : `<button class="add-inline" data-act="details">Set a budget</button>`}</div>
+    </section>
+    ${group("Who's paid", Object.keys(by).length ? Object.entries(by).map(([k, v]) => `<li class="cell"><span class="main"><span class="t">${esc(k)}</span></span><span class="v">${money(v)}</span></li>`).join("") : emptyCell("Nobody has logged anything", "Tap + when you buy something for the party."))}
+    ${group("Expenses", (menuCost ? `<li><a class="cell tap" href="#menu" style="color:inherit;text-decoration:none"><span class="main"><span class="t">Catering on the menu</span><span class="s"><span>From menu prices</span></span></span><span class="v">${money(menuCost)}</span>${chev}</a></li>` : "") +
+      S.exp.map(e => `<li><button class="cell tap" data-act="exp" data-id="${e.id}"><span class="main"><span class="t">${esc(e.item)}</span><span class="s"><span>${esc(e.person || "")}</span></span></span><span class="v">${money(e.cost_cents)}</span></button></li>`).join("") || emptyCell("No expenses yet", "Tap + to log one."))}
+  `, { left: back, right: addBtn("addexp") });
+}
+
+const VIEWS = { home, checklist, guests, more, menu, activities, ideas, budget };
+
+/* ---------- Sheets ---------- */
+let sheetSubmit = null;
+function openSheet(title, body, { onDone, doneLabel = "Done", del } = {}) {
+  const sh = $("#sheet");
+  sh.innerHTML = `<div class="grab"></div><form id="sheetForm" novalidate><header><button type="button" class="navbtn" data-act="close">Cancel</button><h2 id="sheetTitle">${esc(title)}</h2>${onDone ? `<button class="navbtn done" type="submit">${doneLabel}</button>` : "<span></span>"}</header>${body}${del ? `<button type="button" class="btn danger" data-act="sheetdel" style="margin-top:8px">${esc(del.label)}</button>` : ""}</form>`;
+  sh.hidden = false; $("#scrim").hidden = false; document.body.style.overflow = "hidden";
+  sheetSubmit = onDone || null; sheetDel = del?.run || null;
+  $("#sheetForm").onsubmit = async ev => { ev.preventDefault(); if (!sheetSubmit) return; const fd = new FormData(ev.target); const ok = await sheetSubmit(fd); if (ok !== false) closeSheet(); };
+  const first = sh.querySelector("input:not([type=hidden]),select,textarea"); if (first && matchMedia("(hover:hover)").matches) first.focus();
+}
+let sheetDel = null;
+function closeSheet() { $("#sheet").hidden = true; $("#scrim").hidden = true; document.body.style.overflow = ""; sheetSubmit = sheetDel = null; }
+$("#scrim").addEventListener("click", closeSheet);
+
+const fld = (label, name, val, attrs = "") => `<div class="field"><label for="f-${name}">${label}</label><input id="f-${name}" name="${name}" value="${esc(val ?? "")}" ${attrs}></div>`;
+const sel = (label, name, val, opts) => `<div class="field"><label for="f-${name}">${label}</label><select id="f-${name}" name="${name}">${opts.map(o => { const [v, t] = Array.isArray(o) ? o : [o, o]; return `<option value="${esc(v)}"${String(v) === String(val ?? "") ? " selected" : ""}>${esc(t)}</option>`; }).join("")}</select></div>`;
+const area = (label, name, val, ph = "") => `<div class="field stack"><label for="f-${name}">${label}</label><textarea id="f-${name}" name="${name}" placeholder="${esc(ph)}">${esc(val ?? "")}</textarea></div>`;
+const box = inner => `<section class="group"><div class="cells">${inner}</div></section>`;
+const helperOpts = () => [["", "Unclaimed"]].concat(S.helpers.map(h => [h.name, h.name]));
+const clean = v => { v = (v ?? "").toString().trim(); return v === "" ? null : v; };
+
+/* ---------- Data writes ---------- */
+function toast(t) { const e = $("#toast"); e.textContent = t; e.classList.add("on"); clearTimeout(toast.h); toast.h = setTimeout(() => e.classList.remove("on"), 2200); }
+const FAIL = "Couldn't save. Check your connection and try again.";
+
+async function update(key, id, patch) {
+  const row = S[key].find(r => r.id === id); if (!row) return false;
+  const before = { ...row }; Object.assign(row, patch); render();
+  const { error } = await db.from(TABLES[key]).update(patch).eq("id", id);
+  if (error) { Object.assign(row, before); render(); toast(FAIL); return false; }
+  return true;
+}
+async function insert(key, row) {
+  const sort = S[key].reduce((m, r) => Math.max(m, r.sort ?? 0), 0) + 1;
+  const payload = { ...row, event_id: S.event.id }; if (key !== "exp") payload.sort = sort;
+  const { data, error } = await db.from(TABLES[key]).insert(payload).select().single();
+  if (error) { toast(FAIL); return false; }
+  S[key].push(data); render(); return true;
+}
+async function remove(key, id) {
+  const idx = S[key].findIndex(r => r.id === id); if (idx < 0) return;
+  const [row] = S[key].splice(idx, 1); render();
+  const { error } = await db.from(TABLES[key]).delete().eq("id", id);
+  if (error) { S[key].splice(idx, 0, row); render(); toast("Couldn't delete. Try again."); return false; }
+  return true;
+}
+async function updateEvent(patch) {
+  const before = { ...S.event }; Object.assign(S.event, patch); render();
+  const { error } = await db.from("events").update(patch).eq("id", S.event.id);
+  if (error) { S.event = before; render(); toast(FAIL); return false; }
+  return true;
+}
+
+/* ---------- Sheet builders ---------- */
+function itemSheet(i) {
+  const isNew = !i; i = i || { list: ui.list, category: "", title: "", assignee: ui.who === "mine" ? me : "", timing: "", store: "", link: "", cost_cents: null };
+  const cats = [...new Set(S.items.filter(x => x.category).map(x => x.category))];
+  openSheet(isNew ? "New item" : "Item",
+    box(fld("Item", "title", i.title, 'required placeholder="What needs doing?"')) +
+    box(sel("List", "list", i.list, [["buy", "To buy"], ["do", "To do"], ["bring", "To bring"]]) + fld("Section", "category", i.category, 'list="cats" placeholder="Optional"') + `<datalist id="cats">${cats.map(c => `<option value="${esc(c)}">`).join("")}</datalist>` + sel("Who", "assignee", i.assignee || "", helperOpts()) + fld("When", "timing", i.timing, 'placeholder="Mid Feb, night before…"')) +
+    box(fld("Store", "store", i.store, 'placeholder="Optional"') + fld("Link", "link", i.link, 'type="url" inputmode="url" placeholder="https://"') + fld("Cost", "cost", i.cost_cents != null ? (i.cost_cents / 100).toFixed(2) : "", 'inputmode="decimal" placeholder="$0"')) +
+    (i.link ? `<p style="margin:-14px 16px 22px"><a href="${esc(i.link)}" target="_blank" rel="noopener">Open link</a></p>` : ""),
+    {
+      onDone: async fd => {
+        const title = clean(fd.get("title")); if (!title) { toast("Give the item a name."); return false; }
+        const link = clean(fd.get("link"));
+        if (link && !/^https:\/\//.test(link)) { toast("Links need to start with https://"); return false; }
+        const row = { title, list: fd.get("list"), category: clean(fd.get("category")), assignee: clean(fd.get("assignee")), timing: clean(fd.get("timing")), store: clean(fd.get("store")), link, cost_cents: toCents(fd.get("cost")) };
+        return isNew ? insert("items", row) : update("items", i.id, row);
+      },
+      del: isNew ? null : { label: "Delete item", run: () => remove("items", i.id) }
+    });
+}
+function guestSheet(g) {
+  const isNew = !g; g = g || { first_name: "", last_name: "", likely: "", rsvp: "", notes: "" };
+  openSheet(isNew ? "New guest" : `${g.first_name} ${g.last_name || ""}`.trim(),
+    (isNew ? "" : `<div class="options">${[["Yes", "Coming"], ["No", "Can't come"], ["", "No reply yet"]].map(o => `<button type="button" class="btn ${String(g.rsvp || "") === o[0] ? "" : "plain"}" data-act="setrsvp" data-id="${g.id}" data-v="${o[0]}">${o[1]}</button>`).join("")}</div>`) +
+    box(fld("First name", "first_name", g.first_name, 'required autocomplete="off"') + fld("Last name", "last_name", g.last_name, 'autocomplete="off" placeholder="Optional"') + sel("Likely to come", "likely", g.likely || "", [["", "Not sure"], "Yes", "Maybe", "No"]) + (isNew ? sel("RSVP", "rsvp", "", [["", "No reply yet"], ["Yes", "Coming"], ["No", "Can't come"]]) : "")) +
+    box(area("Notes", "notes", g.notes, "Plus-one, dietary needs…")),
+    {
+      onDone: async fd => {
+        const first = clean(fd.get("first_name")); if (!first) { toast("Add a first name."); return false; }
+        const row = { first_name: first, last_name: clean(fd.get("last_name")), likely: clean(fd.get("likely")), notes: clean(fd.get("notes")) };
+        if (isNew) row.rsvp = clean(fd.get("rsvp"));
+        return isNew ? insert("guests", row) : update("guests", g.id, row);
+      },
+      del: isNew ? null : { label: "Remove guest", run: () => remove("guests", g.id) }
+    });
+}
+function menuSheet(m) {
+  const isNew = !m; m = m || { section: "", name: "", qty: "", servings: "", price_cents: null, notes: "" };
+  const secs = [...new Set(S.menu.map(x => x.section))];
+  openSheet(isNew ? "New menu item" : "Menu item",
+    box(fld("Item", "name", m.name, "required") + fld("Section", "section", m.section, 'list="secs" placeholder="Drinks"') + `<datalist id="secs">${secs.map(c => `<option value="${esc(c)}">`).join("")}</datalist>`) +
+    box(fld("Quantity", "qty", m.qty ?? "", 'inputmode="decimal"') + fld("Serves", "servings", m.servings, 'placeholder="Optional"') + fld("Price", "price", m.price_cents != null ? (m.price_cents / 100).toFixed(2) : "", 'inputmode="decimal" placeholder="Optional"')) +
+    box(area("Notes", "notes", m.notes)),
+    {
+      onDone: async fd => {
+        const name = clean(fd.get("name")); if (!name) { toast("Give it a name."); return false; }
+        const q = parseFloat(fd.get("qty"));
+        const row = { name, section: clean(fd.get("section")) || "Food", qty: isFinite(q) ? q : null, servings: clean(fd.get("servings")), price_cents: toCents(fd.get("price")), notes: clean(fd.get("notes")) };
+        return isNew ? insert("menu", row) : update("menu", m.id, row);
+      },
+      del: isNew ? null : { label: "Delete", run: () => remove("menu", m.id) }
+    });
+}
+function actSheet(a) {
+  const isNew = !a; a = a || { title: "", description: "", timing: "", helper: "", needs_helper: false };
+  openSheet(isNew ? "New activity" : "Activity",
+    box(fld("Name", "title", a.title, "required") + fld("When", "timing", a.timing, 'placeholder="During the party"') + sel("Helper", "helper", a.helper || "", [["", "Nobody yet"]].concat(S.helpers.map(h => [h.name, h.name]))) + sel("Needs help", "needs_helper", a.needs_helper ? "1" : "", [["", "No"], ["1", "Yes"]])) +
+    box(area("Description", "description", a.description)),
+    {
+      onDone: async fd => {
+        const title = clean(fd.get("title")); if (!title) { toast("Give it a name."); return false; }
+        const row = { title, timing: clean(fd.get("timing")), helper: clean(fd.get("helper")), needs_helper: fd.get("needs_helper") === "1", description: clean(fd.get("description")) };
+        return isNew ? insert("acts", row) : update("acts", a.id, row);
+      },
+      del: isNew ? null : { label: "Delete activity", run: () => remove("acts", a.id) }
+    });
+}
+function expSheet(e) {
+  const isNew = !e; e = e || { item: "", person: me || "", cost_cents: null };
+  openSheet(isNew ? "Log an expense" : "Expense",
+    box(fld("What", "item", e.item, 'required placeholder="Balloons"') + fld("Cost", "cost", e.cost_cents != null ? (e.cost_cents / 100).toFixed(2) : "", 'required inputmode="decimal" placeholder="$0"') + sel("Paid by", "person", e.person || "", [["", "Not set"]].concat(S.helpers.filter(h => h.name !== "Group").map(h => [h.name, h.name])))),
+    {
+      onDone: async fd => {
+        const item = clean(fd.get("item")), c = toCents(fd.get("cost"));
+        if (!item || c == null) { toast("Add what it was and how much."); return false; }
+        const row = { item, cost_cents: c, person: clean(fd.get("person")) };
+        return isNew ? insert("exp", row) : update("exp", e.id, row);
+      },
+      del: isNew ? null : { label: "Delete expense", run: () => remove("exp", e.id) }
+    });
+}
+function inspSheet(x) {
+  const isNew = !x; x = x || { url: "", caption: "" };
+  openSheet(isNew ? "Add inspiration" : "Inspiration",
+    box(fld("Link", "url", x.url, 'required type="url" inputmode="url" placeholder="https://pinterest.com/…"') + fld("Title", "caption", x.caption, 'placeholder="Balloon arch ideas"')) +
+    (isNew ? "" : `<p style="margin:-14px 16px 22px"><a href="${esc(x.url)}" target="_blank" rel="noopener">Open link</a></p>`),
+    {
+      onDone: async fd => {
+        const url = clean(fd.get("url")); if (!url || !/^https:\/\//.test(url)) { toast("Paste a link that starts with https://"); return false; }
+        const row = { url, caption: clean(fd.get("caption")) };
+        return isNew ? insert("insp", row) : update("insp", x.id, row);
+      },
+      del: isNew ? null : { label: "Remove", run: () => remove("insp", x.id) }
+    });
+}
+function detailsSheet() {
+  const e = S.event;
+  openSheet("Event details",
+    box(fld("Name", "name", e.name, "required") + fld("Type", "kind", e.kind, 'placeholder="Baby shower"') + fld("For", "honoree", e.honoree, 'placeholder="Optional"')) +
+    box(fld("Date", "event_date", e.event_date, 'type="date"') + fld("Start time", "start_time", e.start_time ? e.start_time.slice(0, 5) : "", 'type="time"') + fld("Venue", "venue", e.venue, 'placeholder="Not set yet"')) +
+    box(fld("Budget", "budget", e.budget_cents != null ? (e.budget_cents / 100).toFixed(0) : "", 'inputmode="decimal" placeholder="Optional"')),
+    {
+      onDone: async fd => {
+        const name = clean(fd.get("name")); if (!name) { toast("The party needs a name."); return false; }
+        return updateEvent({ name, kind: clean(fd.get("kind")) || "Party", honoree: clean(fd.get("honoree")), event_date: clean(fd.get("event_date")), start_time: clean(fd.get("start_time")), venue: clean(fd.get("venue")), budget_cents: toCents(fd.get("budget")) });
+      }
+    });
+}
+function shareSheet() {
+  const link = location.origin + "/?k=" + encodeURIComponent(eventKey);
+  openSheet("Share with helpers",
+    `<p class="lede" style="margin:4px 4px 14px">Anyone with this link can see and edit the plan, so send it only to the people helping. Guests don't need it.</p>` +
+    box(`<div class="field stack"><label for="f-link">Link</label><input id="f-link" value="${esc(link)}" readonly></div>`) +
+    `<div class="options"><button type="button" class="btn" data-act="copylink">Copy link</button>${navigator.share ? `<button type="button" class="btn plain" data-act="sharelink">Share…</button>` : ""}</div>` +
+    `<section class="group"><h2>Helpers</h2><ul class="cells">${S.helpers.map(h => `<li class="cell"><span class="main"><span class="t">${esc(h.name)}</span>${h.is_owner ? '<span class="s">Owner</span>' : ""}</span>${h.is_owner ? "" : `<button type="button" class="navbtn" data-act="delhelper" data-id="${h.id}" aria-label="Remove ${esc(h.name)}">Remove</button>`}</li>`).join("")}</ul></section>` +
+    box(fld("Add helper", "newhelper", "", 'placeholder="Name" autocomplete="off"')),
+    { doneLabel: "Add", onDone: async fd => { const n = clean(fd.get("newhelper")); if (!n) return true; await insert("helpers", { name: n }); shareSheet(); return false; } });
+}
+function whoSheet(first) {
+  openSheet("Who's planning?",
+    `<p class="lede" style="margin:4px 4px 14px">Pick your name so you can claim items and see your own list. This only saves on this phone.</p>` +
+    `<div class="options">${S.helpers.filter(h => h.name !== "Group").map(h => `<button type="button" class="btn ${me === h.name ? "" : "plain"}" data-act="pickme" data-v="${esc(h.name)}">${esc(h.name)}</button>`).join("")}</div>` +
+    box(fld("Someone else", "othername", "", 'placeholder="Your name" autocomplete="given-name"')),
+    { doneLabel: "Save", onDone: async fd => { const n = clean(fd.get("othername")); if (!n) return !first || !!me; if (!S.helpers.some(h => h.name.toLowerCase() === n.toLowerCase())) await insert("helpers", { name: n }); setMe(n); return true; } });
+}
+function setMe(n) { me = n; store.set("pp-me:" + S.event.id, n); render(); toast(`Hi, ${n}`); }
+
+/* ---------- Events ---------- */
+const find = (key, id) => S[key].find(r => r.id === id);
+document.addEventListener("click", async ev => {
+  const b = ev.target.closest("[data-act]"); if (!b) return;
+  const id = b.dataset.id, v = b.dataset.v;
+  switch (b.dataset.act) {
+    case "close": closeSheet(); break;
+    case "sheetdel": { const run = sheetDel; closeSheet(); if (run) { const ok = await run(); if (ok) toast("Deleted"); } break; }
+    case "tick": { const i = find("items", id); if (i) update("items", id, { done: !i.done }); break; }
+    case "claim": {
+      if (!me) { whoSheet(true); break; }
+      const i = find("items", id); const prev = i.assignee; i.assignee = me; render();
+      const { data, error } = await db.rpc("claim_item", { item_id: id, who: me });
+      if (error) { i.assignee = prev; render(); toast(FAIL); break; }
+      if (!data) { const { data: fresh } = await db.from("items").select("*").eq("id", id).single(); if (fresh) Object.assign(i, fresh); render(); toast(fresh?.assignee ? `${fresh.assignee} already claimed it` : "Couldn't claim that"); break; }
+      toast(`You've got ${i.title.toLowerCase()}`); break;
+    }
+    case "help": { if (!me) { whoSheet(true); break; } const a = find("acts", id); await update("acts", id, { helper: me }); toast(`Thanks! You're helping with ${a.title}`); break; }
+    case "item": itemSheet(find("items", id)); break;
+    case "additem": itemSheet(null); break;
+    case "list": ui.list = v; render(); break;
+    case "who": ui.who = v; render(); break;
+    case "mine": ui.who = "mine"; break;
+    case "gseg": ui.gseg = v; render(); break;
+    case "guest": guestSheet(find("guests", id)); break;
+    case "addguest": guestSheet(null); break;
+    case "setrsvp": { closeSheet(); await update("guests", id, { rsvp: v || null }); break; }
+    case "menuitem": menuSheet(find("menu", id)); break;
+    case "addmenu": menuSheet(null); break;
+    case "act": actSheet(find("acts", id)); break;
+    case "addact": actSheet(null); break;
+    case "exp": expSheet(find("exp", id)); break;
+    case "addexp": expSheet(null); break;
+    case "insp": inspSheet(find("insp", id)); break;
+    case "addinsp": inspSheet(null); break;
+    case "details": detailsSheet(); break;
+    case "share": shareSheet(); break;
+    case "whoami": whoSheet(false); break;
+    case "pickme": closeSheet(); setMe(v); break;
+    case "copylink": try { await navigator.clipboard.writeText($("#f-link").value); toast("Link copied"); } catch { $("#f-link").select(); toast("Select the link and copy it"); } break;
+    case "sharelink": try { await navigator.share({ title: S.event.name, text: `Help plan ${S.event.name}`, url: $("#f-link").value }); } catch {} break;
+    case "delhelper": await remove("helpers", id); shareSheet(); break;
+  }
+});
+document.addEventListener("input", ev => {
+  if (ev.target.id === "gq") { ui.gq = ev.target.value; const l = $("#glist"); if (l) l.innerHTML = guestCells(); }
+});
+document.addEventListener("keydown", ev => { if (ev.key === "Escape" && !$("#sheet").hidden) closeSheet(); });
+addEventListener("hashchange", () => { render(); scrollTo(0, 0); });
+
+/* ---------- Keeping in sync ---------- */
+async function refresh() {
+  if (document.hidden || !$("#sheet").hidden) return;
+  const a = document.activeElement; if (a && /INPUT|TEXTAREA|SELECT/.test(a.tagName)) return;
+  try { await loadAll(); render(); } catch {}
+}
+document.addEventListener("visibilitychange", () => { if (!document.hidden) refresh(); });
+setInterval(refresh, 30000);
+
+/* ---------- Pinterest ---------- */
+let pinLoaded = false;
+function buildPins() {
+  if (!document.querySelector("[data-pin-do]")) return;
+  if (window.PinUtils) { window.PinUtils.build(); return; }
+  if (pinLoaded) return; pinLoaded = true;
+  const s = document.createElement("script"); s.async = true; s.src = "https://assets.pinterest.com/js/pinit.js"; document.body.appendChild(s);
+}
+
+/* ---------- Start ---------- */
+function welcome(msg) {
+  $("#tabbar").hidden = true;
+  app.innerHTML = `<div class="welcome"><svg class="flower" viewBox="0 0 24 24" fill="none" stroke="var(--rose)" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round">${I.flower}</svg><h1>Party Planner</h1><p>${msg}</p></div>`;
+}
+(async function start() {
+  if (!window.supabase) return welcome("Couldn't load. Check your connection and refresh the page.");
+  if (!eventKey) return welcome("Open the invite link you were sent to see the party plan. If you've lost it, ask the host to share it again.");
+  try { await loadAll(); }
+  catch (e) {
+    if (e && e.message === "not-found") { store.set("pp-key", null); return welcome("This link isn't working. Ask the host to send it again."); }
+    return welcome("Couldn't load the plan. Check your connection and refresh the page.");
+  }
+  render();
+  if (!me) whoSheet(true);
+})();
+})();
