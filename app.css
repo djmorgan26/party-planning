@@ -130,6 +130,7 @@ button.cell:active,.cell.tap:active{background:var(--fill)}
 .sheet{position:fixed;left:0;right:0;bottom:0;z-index:11;max-height:92dvh;overflow:auto;background:var(--bg);border-radius:14px 14px 0 0;padding:0 16px calc(var(--safe-b) + 20px);animation:up .28s cubic-bezier(.2,.9,.3,1)}
 @media(min-width:700px){.sheet{left:50%;right:auto;width:520px;transform:translateX(-50%);bottom:auto;top:8vh;border-radius:14px;animation:fade .2s}}
 .sheet .grab{width:36px;height:5px;border-radius:3px;background:var(--sep);margin:6px auto 0}
+@media(min-width:700px){.sheet .grab{display:none}}
 .sheet header{display:flex;align-items:center;justify-content:space-between;min-height:52px;position:sticky;top:0;background:var(--bg);z-index:1}
 .sheet header h2{font-size:17px;font-weight:600;margin:0;position:absolute;left:50%;transform:translateX(-50%);white-space:nowrap}
 .sheet header .done{font-weight:600}
@@ -156,6 +157,10 @@ button.cell:active,.cell.tap:active{background:var(--fill)}
 .flower{width:72px;height:72px;margin-bottom:18px}
 .cells > datalist{display:none}
 .tabbar[hidden]{display:none!important}
+.codebox{background:var(--petal);border-radius:16px;padding:16px;text-align:center;margin:4px 0 16px}
+.codebox span{display:block;font-size:13px;color:var(--rose-ink);font-weight:600}
+.codebox b{display:block;font:800 40px/1.1 var(--round);letter-spacing:.12em;color:var(--ink);margin-top:2px}
+.welcome .group{margin-bottom:14px}
 
 /* Computer: sidebar like iPad/Mac apps, wider two-column content */
 @media(min-width:1000px){

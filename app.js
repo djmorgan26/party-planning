@@ -18,21 +18,31 @@ const store = {
 };
 
 /* ---------- Access key ---------- */
+const normKey = k => { k = (k || "").trim(); return k.length <= 8 ? k.toUpperCase() : k; };
 const params = new URLSearchParams(location.search);
-let eventKey = params.get("k") || store.get("pp-key");
-if (params.get("k")) store.set("pp-key", params.get("k"));
+let eventKey = normKey(params.get("k") || store.get("pp-key"));
+if (params.get("k")) store.set("pp-key", eventKey);
 if (eventKey && !params.get("k")) history.replaceState(null, "", "?k=" + encodeURIComponent(eventKey) + location.hash);
 
+/* Parties opened on this device, so people can switch between them */
+function parties() { try { return JSON.parse(store.get("pp-parties") || "[]"); } catch { return []; } }
+function rememberParty(e) {
+  const list = parties().filter(p => p.code !== e.code);
+  list.unshift({ code: e.code, name: e.name, kind: e.kind, date: e.event_date });
+  store.set("pp-parties", JSON.stringify(list.slice(0, 20)));
+}
+const go = code => { location.href = "/?k=" + encodeURIComponent(code); };
+
 let db = null;
-if (eventKey && window.supabase) {
+if (window.supabase) {
   db = window.supabase.createClient(CFG.supabaseUrl, CFG.supabaseKey, {
-    global: { headers: { "x-event-key": eventKey } },
+    global: { headers: eventKey ? { "x-event-key": eventKey } : {} },
     auth: { persistSession: false, autoRefreshToken: false, detectSessionInUrl: false }
   });
 }
 
 /* ---------- State ---------- */
-const S = { event: null, helpers: [], items: [], guests: [], menu: [], acts: [], exp: [], insp: [] };
+const S = { event: null, helpers: [], items: [], guests: [], menu: [], acts: [], exp: [], insp: [], log: [] };
 const ui = { list: "do", who: "all", gseg: "all", gq: "" };
 let me = null;
 
@@ -40,17 +50,23 @@ const TABLES = { helpers: "helpers", items: "items", guests: "guests", menu: "me
 
 async function loadAll() {
   const q = (t, order = "sort") => db.from(t).select("*").order(order, { ascending: true });
-  const [ev, h, it, g, m, a, x, i] = await Promise.all([
+  const [ev, h, it, g, m, a, x, i, l] = await Promise.all([
     db.from("events").select("*").limit(1).maybeSingle(),
     q("helpers"), q("items"), q("guests"), q("menu_items"), q("activities"),
-    q("expenses", "created_at"), q("inspiration")
+    q("expenses", "created_at"), q("inspiration"),
+    db.from("activity").select("*").order("created_at", { ascending: false }).limit(20)
   ]);
-  const err = [ev, h, it, g, m, a, x, i].find(r => r.error);
+  const err = [ev, h, it, g, m, a, x, i, l].find(r => r.error);
   if (err) throw err.error;
   if (!ev.data) throw new Error("not-found");
   S.event = ev.data; S.helpers = h.data; S.items = it.data; S.guests = g.data;
-  S.menu = m.data; S.acts = a.data; S.exp = x.data; S.insp = i.data;
+  S.menu = m.data; S.acts = a.data; S.exp = x.data; S.insp = i.data; S.log = l.data;
   me = store.get("pp-me:" + S.event.id);
+  const carried = store.get("pp-me-next");
+  if (!me && carried) { me = carried; store.set("pp-me:" + S.event.id, me); }
+  store.set("pp-me-next", null);
+  rememberParty(S.event);
+  document.title = S.event.name;
 }
 
 /* ---------- Dates ---------- */
@@ -92,7 +108,9 @@ const I = {
   person: '<circle cx="12" cy="8" r="4"/><path d="M4 21c1-4.3 4.2-6.5 8-6.5s7 2.2 8 6.5"/>',
   chev: '<path d="m9 5 7 7-7 7"/>',
   search: '<circle cx="11" cy="11" r="6.5"/><path d="m20 20-4.2-4.2"/>',
-  check: '<path d="m5 12.5 4.2 4.2L19 7"/>'
+  check: '<path d="m5 12.5 4.2 4.2L19 7"/>',
+  balloon: '<ellipse cx="12" cy="9" rx="5.5" ry="6.5"/><path d="m12 15.5-1.2 1.6h2.4zM12 17.1c0 1.8-1.6 2.3-.8 3.9"/>',
+  plus: '<path d="M12 5v14M5 12h14"/>'
 };
 const svg = (p, w = 2) => `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="${w}" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${p}</svg>`;
 const chev = `<span class="chev">${svg(I.chev, 2.4).replace("<svg", '<svg width="14" height="14"')}</span>`;
@@ -172,8 +190,19 @@ function home() {
   return page(me ? `Hi, ${me}` : "Party Planner", hero + stats + `<div class="cols"><div>` +
     group("Up next", up.length ? up.map(i => itemCell(i, { store: false })).join("") : emptyCell(D ? "Nothing dated is left" : "No date yet", D ? "Everything with a deadline is done." : "Add the party date to see what's due when.")) +
     `</div><div>` + (me ? group("Your list", mine.length ? mine.slice(0, 6).map(i => itemCell(i, { store: false })).join("") : emptyCell("Nothing on your list", "Claim something below or on the checklist."), mine.length > 6 ? `<a href="#checklist" data-act="mine">See all ${mine.length}</a>` : "") : "") +
-    group("Still needs someone", (open.map(i => itemCell(i, { store: false })).join("") + helpActs.map(a => `<li class="cell"><div class="main"><span class="t">Help with ${esc(a.title)}</span><span class="s"><span>${esc(a.timing || "")}</span></span></div>${me ? `<button class="claim" data-act="help" data-id="${a.id}">I'll help</button>` : ""}</li>`).join("")) || emptyCell("Everything's covered", "Every item to bring has an owner.")) + `</div></div>`
+    group("Still needs someone", (open.map(i => itemCell(i, { store: false })).join("") + helpActs.map(a => `<li class="cell"><div class="main"><span class="t">Help with ${esc(a.title)}</span><span class="s"><span>${esc(a.timing || "")}</span></span></div>${me ? `<button class="claim" data-act="help" data-id="${a.id}">I'll help</button>` : ""}</li>`).join("")) || emptyCell("Everything's covered", "Every item to bring has an owner.")) +
+    group("Recent activity", S.log.length ? S.log.slice(0, 6).map(a => `<li class="cell"><span class="main"><span class="t" style="font-size:15px">${a.actor ? `<b style="font-weight:600">${esc(a.actor)}</b> ` : ""}${esc(a.text)}</span></span><span class="v" style="font-size:14px">${ago(a.created_at)}</span></li>`).join("") : emptyCell("Nothing yet", "Changes people make show up here.")) + `</div></div>`
   );
+}
+function ago(ts) {
+  const s = (Date.now() - new Date(ts)) / 1000;
+  if (s < 60) return "now"; if (s < 3600) return Math.floor(s / 60) + "m"; if (s < 86400) return Math.floor(s / 3600) + "h";
+  return short(new Date(ts));
+}
+async function log(text) {
+  const row = { event_id: S.event.id, actor: me, text: text.slice(0, 200) };
+  const { data } = await db.from("activity").insert(row).select().single();
+  if (data) { S.log.unshift(data); if (route() === "home") render(); }
 }
 
 function checklist() {
@@ -217,7 +246,8 @@ function more() {
   const btn = (act, icon, color, t, v = "") => `<li><button class="cell tap indent" data-act="${act}"><span class="icon" style="background:${color}">${svg(icon)}</span><span class="main"><span class="t">${t}</span></span>${v ? `<span class="v">${esc(v)}</span>` : ""}${chev}</button></li>`;
   return page("More",
     group("", row("#menu", I.menu, "#E88AA0", "Menu", S.menu.length) + row("#activities", I.flower, "#B99BD8", "Activities", S.acts.length) + row("#ideas", I.photo, "#F0A86E", "Ideas", S.insp.length || "") + row("#budget", I.wallet, "#8FB08A", "Budget")) +
-    group("", btn("details", I.cal, "#E0607E", "Event details") + btn("share", I.share, "#7AA7E0", "Share with helpers") + btn("whoami", I.person, "#A09398", "You're using this as", me || "Not set"))
+    group("", btn("details", I.cal, "#E0607E", "Event details") + btn("share", I.share, "#7AA7E0", "Share this party", S.event.code) + btn("whoami", I.person, "#A09398", "You're using this as", me || "Not set")) +
+    group("Parties", btn("parties", I.balloon, "#F2A5B5", "Your parties", String(parties().length)) + btn("newparty", I.plus, "#C9A0DC", "New party"), "Each party has its own link and code. Parties you open on this device are saved in Your parties.")
   );
 }
 
@@ -303,7 +333,11 @@ async function insert(key, row) {
   const payload = { ...row, event_id: S.event.id }; if (key !== "exp") payload.sort = sort;
   const { data, error } = await db.from(TABLES[key]).insert(payload).select().single();
   if (error) { toast(FAIL); return false; }
-  S[key].push(data); render(); return true;
+  S[key].push(data); render();
+  if (key === "items") log(`added ${data.title}`);
+  if (key === "exp") log(`logged ${money(data.cost_cents)} for ${data.item}`);
+  if (key === "guests") log(`added ${data.first_name} to the guest list`);
+  return true;
 }
 async function remove(key, id) {
   const idx = S[key].findIndex(r => r.id === id); if (idx < 0) return;
@@ -428,9 +462,10 @@ function detailsSheet() {
     });
 }
 function shareSheet() {
-  const link = location.origin + "/?k=" + encodeURIComponent(eventKey);
-  openSheet("Share with helpers",
-    `<p class="lede" style="margin:4px 4px 14px">Anyone with this link can see and edit the plan, so send it only to the people helping. Guests don't need it.</p>` +
+  const link = location.origin + "/?k=" + encodeURIComponent(S.event.code);
+  openSheet("Share this party",
+    `<div class="codebox"><span>Party code</span><b>${esc(S.event.code)}</b></div>` +
+    `<p class="lede" style="margin:4px 4px 14px">Anyone with the link or code can see and edit this party. Send it to the people helping plan.</p>` +
     box(`<div class="field stack"><label for="f-link">Link</label><input id="f-link" value="${esc(link)}" readonly></div>`) +
     `<div class="options"><button type="button" class="btn" data-act="copylink">Copy link</button>${navigator.share ? `<button type="button" class="btn plain" data-act="sharelink">Share…</button>` : ""}</div>` +
     `<section class="group"><h2>Helpers</h2><ul class="cells">${S.helpers.map(h => `<li class="cell"><span class="main"><span class="t">${esc(h.name)}</span>${h.is_owner ? '<span class="s">Owner</span>' : ""}</span>${h.is_owner ? "" : `<button type="button" class="navbtn" data-act="delhelper" data-id="${h.id}" aria-label="Remove ${esc(h.name)}">Remove</button>`}</li>`).join("")}</ul></section>` +
@@ -439,10 +474,35 @@ function shareSheet() {
 }
 function whoSheet(first) {
   openSheet("Who's planning?",
-    `<p class="lede" style="margin:4px 4px 14px">Pick your name so you can claim items and see your own list. This only saves on this phone.</p>` +
+    `<p class="lede" style="margin:4px 4px 14px">Pick your name so you can claim items and see your own list. This only saves on this device.</p>` +
     `<div class="options">${S.helpers.filter(h => h.name !== "Group").map(h => `<button type="button" class="btn ${me === h.name ? "" : "plain"}" data-act="pickme" data-v="${esc(h.name)}">${esc(h.name)}</button>`).join("")}</div>` +
     box(fld("Someone else", "othername", "", 'placeholder="Your name" autocomplete="given-name"')),
     { doneLabel: "Save", onDone: async fd => { const n = clean(fd.get("othername")); if (!n) return !first || !!me; if (!S.helpers.some(h => h.name.toLowerCase() === n.toLowerCase())) await insert("helpers", { name: n }); setMe(n); return true; } });
+}
+const partyCells = list => list.map(p => `<li><button type="button" class="cell tap" data-act="goparty" data-v="${esc(p.code)}"><span class="main"><span class="t">${esc(p.name)}</span><span class="s"><span>${esc(p.kind || "Party")}</span>${p.date ? `<span>${new Date(p.date + "T12:00").toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric" })}</span>` : ""}<span>${esc(p.code)}</span></span></span>${S.event && S.event.code === p.code ? '<span class="v">Open</span>' : chev}</button></li>`).join("");
+function partiesSheet() {
+  const list = parties();
+  openSheet("Your parties",
+    `<section class="group"><ul class="cells">${list.length ? partyCells(list) : emptyCell("No parties yet", "Parties you open on this device show up here.")}</ul></section>` +
+    box(fld("Party code", "code", "", 'placeholder="GROWN7" autocapitalize="characters" autocomplete="off" maxlength="40"')) +
+    `<div class="options"><button type="button" class="btn plain" data-act="newparty">New party</button></div>`,
+    { doneLabel: "Open", onDone: async fd => { const c = normKey(fd.get("code")); if (!c) { toast("Type a party code."); return false; } go(c); return true; } });
+}
+function newPartySheet() {
+  openSheet("New party",
+    box(fld("Name", "name", "", 'required placeholder="Ava\'s 1st birthday"') + fld("Type", "kind", "", 'placeholder="Birthday" list="kinds"') + `<datalist id="kinds">${["Baby shower", "Birthday", "Bridal shower", "Engagement party", "Bachelorette", "Holiday party", "Dinner party"].map(k => `<option value="${k}">`).join("")}</datalist>` + fld("For", "honoree", "", 'placeholder="Optional"') + fld("Date", "date", "", 'type="date"')) +
+    (S.event ? box(sel("Start with", "copy", "copy", [["copy", `Copy ${S.event.name}'s checklist`], ["", "A blank party"]])) + `<p class="lede" style="margin:-14px 16px 22px">Copying brings over the checklist, activities, menu items and helpers, with nothing claimed or checked off.</p>` : ""),
+    {
+      doneLabel: "Create",
+      onDone: async fd => {
+        const name = clean(fd.get("name")); if (!name) { toast("Give the party a name."); return false; }
+        const { data, error } = await db.rpc("create_event", { p_name: name, p_kind: clean(fd.get("kind")), p_honoree: clean(fd.get("honoree")), p_date: clean(fd.get("date")), p_copy_from: fd.get("copy") && S.event ? S.event.code : null, p_creator: me });
+        const row = Array.isArray(data) ? data[0] : data;
+        if (error || !row) { toast("Couldn't create the party. Try again."); return false; }
+        if (me) store.set("pp-me-next", me);
+        go(row.code); return true;
+      }
+    });
 }
 function setMe(n) { me = n; store.set("pp-me:" + S.event.id, n); render(); toast(`Hi, ${n}`); }
 
@@ -454,16 +514,16 @@ document.addEventListener("click", async ev => {
   switch (b.dataset.act) {
     case "close": closeSheet(); break;
     case "sheetdel": { const run = sheetDel; closeSheet(); if (run) { const ok = await run(); if (ok) toast("Deleted"); } break; }
-    case "tick": { const i = find("items", id); if (i) update("items", id, { done: !i.done }); break; }
+    case "tick": { const i = find("items", id); if (i && await update("items", id, { done: !i.done }) && i.done) log(`checked off ${i.title}`); break; }
     case "claim": {
       if (!me) { whoSheet(true); break; }
       const i = find("items", id); const prev = i.assignee; i.assignee = me; render();
       const { data, error } = await db.rpc("claim_item", { item_id: id, who: me });
       if (error) { i.assignee = prev; render(); toast(FAIL); break; }
       if (!data) { const { data: fresh } = await db.from("items").select("*").eq("id", id).single(); if (fresh) Object.assign(i, fresh); render(); toast(fresh?.assignee ? `${fresh.assignee} already claimed it` : "Couldn't claim that"); break; }
-      toast(`You've got ${i.title.toLowerCase()}`); break;
+      toast(`You've got ${i.title.toLowerCase()}`); log(`claimed ${i.title}`); break;
     }
-    case "help": { if (!me) { whoSheet(true); break; } const a = find("acts", id); await update("acts", id, { helper: me }); toast(`Thanks! You're helping with ${a.title}`); break; }
+    case "help": { if (!me) { whoSheet(true); break; } const a = find("acts", id); if (await update("acts", id, { helper: me })) { toast(`Thanks! You're helping with ${a.title}`); log(`is helping with ${a.title}`); } break; }
     case "item": itemSheet(find("items", id)); break;
     case "additem": itemSheet(null); break;
     case "list": ui.list = v; render(); break;
@@ -472,7 +532,7 @@ document.addEventListener("click", async ev => {
     case "gseg": ui.gseg = v; render(); break;
     case "guest": guestSheet(find("guests", id)); break;
     case "addguest": guestSheet(null); break;
-    case "setrsvp": { closeSheet(); await update("guests", id, { rsvp: v || null }); break; }
+    case "setrsvp": { closeSheet(); const g = find("guests", id); if (await update("guests", id, { rsvp: v || null }) && v) log(`marked ${g.first_name} ${g.last_name || ""}`.trim() + (v === "Yes" ? " as coming" : " as can't come")); break; }
     case "menuitem": menuSheet(find("menu", id)); break;
     case "addmenu": menuSheet(null); break;
     case "act": actSheet(find("acts", id)); break;
@@ -488,6 +548,10 @@ document.addEventListener("click", async ev => {
     case "copylink": try { await navigator.clipboard.writeText($("#f-link").value); toast("Link copied"); } catch { $("#f-link").select(); toast("Select the link and copy it"); } break;
     case "sharelink": try { await navigator.share({ title: S.event.name, text: `Help plan ${S.event.name}`, url: $("#f-link").value }); } catch {} break;
     case "delhelper": await remove("helpers", id); shareSheet(); break;
+    case "parties": partiesSheet(); break;
+    case "newparty": newPartySheet(); break;
+    case "goparty": closeSheet(); if (!S.event || S.event.code !== v) go(v); break;
+    case "copycode": try { await navigator.clipboard.writeText(S.event.code); toast("Code copied"); } catch { toast(S.event.code); } break;
   }
 });
 document.addEventListener("input", ev => {
@@ -515,17 +579,22 @@ function buildPins() {
 }
 
 /* ---------- Start ---------- */
-function welcome(msg) {
+function welcome(msg, withEntry = true) {
   $("#tabbar").hidden = true;
-  app.innerHTML = `<div class="welcome"><svg class="flower" viewBox="0 0 24 24" fill="none" stroke="var(--rose)" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round">${I.flower}</svg><h1>Party Planner</h1><p>${msg}</p></div>`;
+  const list = parties();
+  app.innerHTML = `<div class="welcome"><svg class="flower" viewBox="0 0 24 24" fill="none" stroke="var(--rose)" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round">${I.flower}</svg><h1>Party Planner</h1><p>${msg}</p>
+  ${withEntry ? `<form id="codeForm" class="group"><div class="cells"><div class="field"><label for="f-entry">Party code</label><input id="f-entry" name="code" placeholder="GROWN7" autocapitalize="characters" autocomplete="off" maxlength="40"></div></div></form>
+  <div class="options"><button type="submit" form="codeForm" class="btn">Open party</button><button type="button" class="btn plain" data-act="newparty">Start a new party</button></div>
+  ${list.length ? `<section class="group"><h2>Your parties</h2><ul class="cells">${partyCells(list)}</ul></section>` : ""}` : ""}</div>`;
+  const f = $("#codeForm"); if (f) f.onsubmit = ev => { ev.preventDefault(); const c = normKey(f.code.value); if (c) go(c); };
 }
 (async function start() {
-  if (!window.supabase) return welcome("Couldn't load. Check your connection and refresh the page.");
-  if (!eventKey) return welcome("Open the invite link you were sent to see the party plan. If you've lost it, ask the host to share it again.");
+  if (!window.supabase) return welcome("Couldn't load. Check your connection and refresh the page.", false);
+  if (!eventKey) return welcome("Type the party code you were sent, or start a new party.");
   try { await loadAll(); }
   catch (e) {
-    if (e && e.message === "not-found") { store.set("pp-key", null); return welcome("This link isn't working. Ask the host to send it again."); }
-    return welcome("Couldn't load the plan. Check your connection and refresh the page.");
+    if (e && e.message === "not-found") { store.set("pp-key", null); history.replaceState(null, "", "/"); return welcome(`No party matches “${esc(eventKey)}”. Check the code and try again.`); }
+    return welcome("Couldn't load the plan. Check your connection and refresh the page.", false);
   }
   render();
   if (!me) whoSheet(true);
