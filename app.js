@@ -309,7 +309,7 @@ function more() {
   const row = (href, icon, color, t, v = "") => `<li><a class="cell tap indent" href="${href}" style="color:inherit;text-decoration:none"><span class="icon" style="background:${color}">${svg(icon)}</span><span class="main"><span class="t">${t}</span></span>${v ? `<span class="v">${v}</span>` : ""}${chev}</a></li>`;
   const btn = (act, icon, color, t, v = "") => `<li><button class="cell tap indent" data-act="${act}"><span class="icon" style="background:${color}">${svg(icon)}</span><span class="main"><span class="t">${t}</span></span>${v ? `<span class="v">${esc(v)}</span>` : ""}${chev}</button></li>`;
   return page("More",
-    group("", row("#menu", I.menu, "#E88AA0", "Menu", S.menu.length) + row("#activities", I.flower, "#B99BD8", "Activities", S.acts.length) + row("#ideas", I.photo, "#F0A86E", "Ideas", S.insp.length || "") + row("#budget", I.wallet, "#8FB08A", "Budget")) +
+    group("", row("#menu", I.menu, "#E88AA0", "Menu", S.menu.length) + row("#activities", I.flower, "#B99BD8", "Activities", S.acts.length) + row("#ideas", I.photo, "#F0A86E", "Ideas and Pinterest", S.insp.length || "") + row("#budget", I.wallet, "#8FB08A", "Budget")) +
     group("", btn("details", I.cal, "#E0607E", "Event details") + btn("share", I.share, "#7AA7E0", "Share this party", S.event.code) + btn("whoami", I.person, "#A09398", "You're using this as", me || "Not set")) +
     group("Parties", btn("parties", I.balloon, "#F2A5B5", "Your parties", String(parties().length)) + btn("newparty", I.plus, "#C9A0DC", "New party"), "Each party has its own link and code. Parties you open on this device are saved in Your parties.")
   );
@@ -334,12 +334,25 @@ function activities() {
   group("Order of the day", `<li><ol class="flow">${flow.map(f => `<li><span><b style="font-weight:600">${esc(f[0])}</b><br><span style="color:var(--mute);font-size:15px">${esc(f[1])}</span></span></li>`).join("")}</ol></li>`, evDate() && S.event.start_time ? "" : "Exact times appear once there's a start time."), { left: back, right: addBtn("addact") });
 }
 
+const isBoard = u => /^https:\/\/([a-z]+\.)?pinterest\.[a-z.]+\/[^/?#]+\/[^/?#]+\/?/.test(u) && !/\/pin\//.test(u);
+const pinHelp = (compact) => `<section class="pinhelp${compact ? " compact" : ""}">
+  ${compact ? "" : `<div class="pinhead"><span class="pinlogo" aria-hidden="true">P</span><div><h2>Add a Pinterest board</h2><p>Put your inspiration boards here so every helper can see the look you're going for.</p></div></div>
+  <ol class="pinsteps">
+    <li><b>Open your board in Pinterest.</b> Tap Open Pinterest below, then go to the board you want.</li>
+    <li><b>Copy its link.</b> Tap the share arrow on the board, then <b>Copy link</b>.</li>
+    <li><b>Come back and paste it.</b> Tap Paste board link. That's it.</li>
+  </ol>`}
+  <div class="pinbtns"><a class="btn plain" href="https://www.pinterest.com/" target="_blank" rel="noopener">Open Pinterest</a><button type="button" class="btn" data-act="pastepin">${compact ? "Add another board" : "Paste board link"}</button></div>
+</section>`;
 function ideas() {
+  const has = S.insp.length > 0;
   return page("Ideas", `<p class="lede">Pinterest boards and inspiration links for the look of the party.</p>` +
-    (S.insp.length ? S.insp.map(x => {
-      const board = /^https:\/\/([a-z]+\.)?pinterest\.[a-z.]+\/[^/]+\/[^/]+\/?/.test(x.url) && !/\/pin\//.test(x.url);
-      return `<section class="group">${board ? `<div class="pin-wrap"><a data-pin-do="embedBoard" data-pin-board-width="600" data-pin-scale-height="260" data-pin-scale-width="90" href="${esc(x.url)}"></a></div>` : ""}<ul class="cells"><li><button class="cell tap" data-act="insp" data-id="${x.id}"><span class="main"><span class="t">${esc(x.caption || "Inspiration link")}</span><span class="s"><span>${esc(x.url.replace(/^https:\/\//, "").slice(0, 48))}</span></span></span>${chev}</button></li></ul></section>`;
-    }).join("") : group("", emptyCell("No boards yet", "Tap + and paste a Pinterest board link. It shows up here for everyone."))), { left: back, right: addBtn("addinsp") });
+    (has ? "" : pinHelp(false)) +
+    S.insp.map(x => {
+      const board = isBoard(x.url);
+      return `<section class="group">${board ? `<div class="pin-wrap"><a data-pin-do="embedBoard" data-pin-board-width="600" data-pin-scale-height="260" data-pin-scale-width="90" href="${esc(x.url)}"></a></div>` : ""}<ul class="cells"><li><button class="cell tap" data-act="insp" data-id="${x.id}"><span class="main"><span class="t">${esc(x.caption || "Pinterest board")}</span><span class="s"><span>${esc(x.url.replace(/^https:\/\/(www\.)?/, "").slice(0, 48))}</span></span></span>${chev}</button></li></ul></section>`;
+    }).join("") +
+    (has ? pinHelp(true) : ""), { left: back, right: addBtn("addinsp") });
 }
 
 function budget() {
@@ -503,18 +516,34 @@ function expSheet(e) {
       del: isNew ? null : { label: "Delete expense", run: () => remove("exp", e.id) }
     });
 }
-function inspSheet(x) {
-  const isNew = !x; x = x || { url: "", caption: "" };
-  openSheet(isNew ? "Add inspiration" : "Inspiration",
-    box(fld("Link", "url", x.url, 'required type="url" inputmode="url" placeholder="https://pinterest.com/…"') + fld("Title", "caption", x.caption, 'placeholder="Balloon arch ideas"')) +
-    (isNew ? "" : `<p style="margin:-14px 16px 22px"><a href="${esc(x.url)}" target="_blank" rel="noopener">Open link</a></p>`),
+async function resolvePin(url) {
+  // pin.it short links (from the Pinterest app) are expanded so the board's pins can show here
+  if (!/^https:\/\/pin\.it\//.test(url)) return url;
+  try {
+    const r = await fetch(CFG.supabaseUrl + "/functions/v1/places?expand=" + encodeURIComponent(url));
+    const d = await r.json();
+    return d.url && /^https:\/\/([a-z]+\.)?pinterest\./.test(d.url) ? d.url : url;
+  } catch { return url; }
+}
+function inspSheet(x, prefill = "") {
+  const isNew = !x; x = x || { url: prefill, caption: "" };
+  openSheet(isNew ? "Add a Pinterest board" : "Board",
+    (isNew ? `<p class="lede" style="margin:4px 4px 14px">In Pinterest, open the board, tap the share arrow, then <b>Copy link</b>. Paste it here.</p>` : "") +
+    box(fld("Link", "url", x.url, 'required type="url" inputmode="url" placeholder="Paste the board link"') + fld("Title", "caption", x.caption, 'placeholder="Balloon arch ideas"')) +
+    (isNew ? `<div class="options"><a class="btn plain" href="https://www.pinterest.com/" target="_blank" rel="noopener">Open Pinterest</a></div>` : `<p style="margin:-14px 16px 22px"><a href="${esc(x.url)}" target="_blank" rel="noopener">Open in Pinterest</a></p>`),
     {
+      doneLabel: isNew ? "Add" : "Done",
       onDone: async fd => {
-        const url = clean(fd.get("url")); if (!url || !/^https:\/\//.test(url)) { toast("Paste a link that starts with https://"); return false; }
+        let url = clean(fd.get("url"));
+        if (url && !/^https?:\/\//.test(url) && /pin\.it|pinterest\./.test(url)) url = "https://" + url;
+        if (url) url = url.replace(/^http:\/\//, "https://");
+        if (!url || !/^https:\/\//.test(url)) { toast("Paste the board link from Pinterest"); return false; }
+        url = await resolvePin(url);
         const row = { url, caption: clean(fd.get("caption")) };
-        return isNew ? insert("insp", row) : update("insp", x.id, row);
+        if (isNew) { const ok = await insert("insp", row); if (ok) log(`added the board ${row.caption || "from Pinterest"}`); return ok; }
+        return update("insp", x.id, row);
       },
-      del: isNew ? null : { label: "Remove", run: () => remove("insp", x.id) }
+      del: isNew ? null : { label: "Remove board", run: () => remove("insp", x.id) }
     });
 }
 function detailsSheet() {
@@ -612,6 +641,14 @@ document.addEventListener("click", async ev => {
     case "addexp": expSheet(null); break;
     case "insp": inspSheet(find("insp", id)); break;
     case "addinsp": inspSheet(null); break;
+    case "pastepin": {
+      let text = "";
+      try { text = (await navigator.clipboard.readText()).trim(); } catch {}
+      const m = text.match(/https?:\/\/[^\s]*(pin\.it|pinterest\.)[^\s]*/);
+      inspSheet(null, m ? m[0] : "");
+      if (!m) toast("Paste the link into the box");
+      break;
+    }
     case "details": detailsSheet(); break;
     case "share": shareSheet(); break;
     case "whoami": whoSheet(false); break;
@@ -652,12 +689,26 @@ document.addEventListener("visibilitychange", () => { if (!document.hidden) refr
 setInterval(refresh, 30000);
 
 /* ---------- Pinterest ---------- */
-let pinLoaded = false;
+let pinLoaded = false, healing = false;
 function buildPins() {
-  if (!document.querySelector("[data-pin-do]")) return;
+  healPinLinks();
+  const boards = document.querySelectorAll("[data-pin-do=embedBoard]");
+  if (!boards.length) return;
+  // size each board to its card so it fits phones and computers
+  boards.forEach(a => { const w = Math.max(240, Math.min(900, a.parentNode.clientWidth - 24)); a.setAttribute("data-pin-board-width", String(w)); a.setAttribute("data-pin-scale-width", w < 420 ? "80" : "110"); a.setAttribute("data-pin-scale-height", w < 420 ? "320" : "420"); });
   if (window.PinUtils) { window.PinUtils.build(); return; }
   if (pinLoaded) return; pinLoaded = true;
   const s = document.createElement("script"); s.async = true; s.src = "https://assets.pinterest.com/js/pinit.js"; document.body.appendChild(s);
+}
+// Boards saved as pin.it short links (from the Pinterest app) get expanded once so they can be embedded.
+async function healPinLinks() {
+  if (healing) return; healing = true;
+  try {
+    for (const x of S.insp.filter(i => /^https:\/\/pin\.it\//.test(i.url))) {
+      const full = await resolvePin(x.url);
+      if (full !== x.url) await update("insp", x.id, { url: full });
+    }
+  } finally { healing = false; }
 }
 
 /* ---------- Start ---------- */
