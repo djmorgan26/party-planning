@@ -300,3 +300,22 @@ a.btn{text-decoration:none}
   .actlayout{grid-template-columns:280px 1fr;align-items:start}
   .oday{position:sticky;top:24px}
 }
+/* theme + dress code */
+.look{background:var(--surface);border-radius:16px;margin:-12px 0 26px;overflow:hidden}
+.lookrow{display:flex;align-items:center;gap:14px;width:100%;min-height:60px;padding:10px 16px;background:none;text-align:left;color:inherit}
+.lookrow + .lookrow{border-top:.5px solid var(--sep)}
+.lookrow .main{display:flex;flex-direction:column;gap:1px;min-width:0}
+.lookrow .s{font-size:13px;color:var(--mute)}
+.lookrow .t{font-size:17px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.lookrow .t.ph{color:var(--rose-ink);font-size:15px}
+.lookicon{width:34px;height:34px;flex:none;border-radius:10px;display:grid;place-items:center;background:var(--petal);color:var(--rose-ink)}
+.lookicon svg{width:19px;height:19px}
+.lookadd{display:flex;align-items:center;gap:14px;width:100%;margin:-12px 0 26px;padding:14px 16px;border-radius:16px;background:var(--surface);border:1px dashed #E7C9D1;text-align:left;color:inherit}
+.lookadd > svg{width:22px;height:22px;flex:none;color:var(--rose)}
+.lookadd .lt{flex:1;display:flex;flex-direction:column;gap:2px}
+.lookadd b{font-weight:600;font-size:16px}
+.lookadd .lt > span{font-size:14px;color:var(--mute)}
+.dresschips{margin:-12px 16px 22px;flex-wrap:wrap;overflow:visible}
+.dresschips button{background:var(--surface);border:1px solid var(--sep)}
+.dresschips button[aria-pressed=true]{background:var(--rose);border-color:var(--rose);color:#fff}
+@media(min-width:1000px){.look{display:grid;grid-template-columns:1fr 1fr}.look .lookrow + .lookrow{border-top:0;border-left:.5px solid var(--sep)}}

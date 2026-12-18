@@ -113,6 +113,11 @@ const actions = fc.oneof(
   fc.nat().map(i => ({ name: "open activity " + i, run: async t => { await go(t, "activities"); return click(t, pick($$(t.d, "[data-act=act]"), i)); } })),
   fc.nat().map(i => ({ name: "help with activity " + i, mut: true, run: async t => { await go(t, "activities"); return click(t, pick($$(t.d, "[data-act=help]"), i)); } })),
   fc.nat().map(i => ({ name: "tick in order of day " + i, mut: true, run: async t => { await go(t, "activities"); return click(t, pick($$(t.d, ".otick"), i)); } })),
+  fc.tuple(fc.oneof(fc.constant(""), text), fc.oneof(fc.constant(""), text, fc.constantFrom("Cocktail", "Wear pink"))).map(([th, dc]) => ({ name: `set theme ${JSON.stringify(th)} dress ${JSON.stringify(dc)}`, mut: true, run: async t => {
+    await go(t, "home"); await click(t, t.d.querySelector("[data-act=look]"));
+    if (/^(Cocktail|Wear pink)$/.test(dc)) { await click(t, t.d.querySelector(`[data-act=dresspick][data-v="${dc}"]`)); await fillAndSubmit(t, { theme: th }); }
+    else await fillAndSubmit(t, { theme: th, dress_code: dc });
+  } })),
   fc.nat().map(i => ({ name: "love pin " + i, run: async t => { await go(t, "ideas"); await tick(10); await settle(t.w); return click(t, pick($$(t.d, "[data-act=love]"), i)); } })),
   fc.tuple(fc.nat(), fc.integer({ min: -3, max: 3 })).map(([i, n]) => ({ name: `open pin ${i}, swipe ${n}`, run: async t => { await go(t, "ideas"); await tick(10); await settle(t.w); await click(t, pick($$(t.d, "[data-act=pin]"), i)); for (let k = 0; k < Math.abs(n); k++) await click(t, t.d.querySelector(`[data-act=pinnav][data-v="${n < 0 ? -1 : 1}"]`)); } })),
   fc.constant({ name: "love inside viewer then close", run: async t => { const v = t.d.getElementById("viewer"); if (!v || v.hidden) return; await click(t, v.querySelector("[data-act=love]")); await click(t, v.querySelector("[data-act=closepin]")); } }),

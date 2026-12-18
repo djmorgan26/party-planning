@@ -162,6 +162,14 @@ function itemCell(i, opts = {}) {
 }
 
 /* ---------- Views ---------- */
+const shirt = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" aria-hidden="true"><path d="M8.5 3.5 4 6l-1.5 4.5 3 1.3L6.5 10v10.5h11V10l1 1.8 3-1.3L20 6l-4.5-2.5c-.5 1.6-1.9 2.6-3.5 2.6s-3-1-3.5-2.6z"/></svg>';
+const palette = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="M12 3a9 9 0 1 0 0 18c1.2 0 1.8-.8 1.8-1.7 0-1.3-1.1-1.6-1.1-2.7 0-.9.7-1.6 1.7-1.6h2.1A4.5 4.5 0 0 0 21 10.5C21 6.4 17 3 12 3z"/><circle cx="7.5" cy="11" r="1"/><circle cx="10" cy="7" r="1"/><circle cx="14.5" cy="7" r="1"/></svg>';
+function lookCard() {
+  const e = S.event;
+  if (!e.theme && !e.dress_code) return `<button class="lookadd" data-act="look">${palette}<span class="lt"><b>Add a theme or dress code</b><span>Let everyone know the colors and what to wear.</span></span>${chev}</button>`;
+  const row = (icon, label, val, ph) => `<button class="lookrow" data-act="look"><span class="lookicon">${icon}</span><span class="main"><span class="s">${label}</span><span class="t${val ? "" : " ph"}">${esc(val || ph)}</span></span></button>`;
+  return `<section class="look">${row(palette, "Theme", e.theme, "Add a theme")}${row(shirt, "Dress code", e.dress_code, "Add a dress code")}</section>`;
+}
 function home() {
   const D = evDate(), its = S.items, done = its.filter(i => i.done).length, pct = its.length ? done / its.length : 0;
   const days = D ? Math.round((D - today()) / MS) : null;
@@ -187,7 +195,7 @@ function home() {
         ${e.venue ? `<button class="venue-line" data-act="venue"><b>${esc(e.venue)}</b>${e.venue_address ? `<span>${esc(e.venue_address)}</span>` : ""}</button>` : `<button class="add-inline" data-act="venue">Add the venue</button>`}
       </div>
     </div>
-  </section>${mapCard()}`;
+  </section>${mapCard()}${lookCard()}`;
   const stats = `<div class="stats">
     <a class="stat" href="#guests" style="color:inherit;text-decoration:none"><b>${yes}</b><span>coming</span><div class="meter"><i style="width:${yes / g.length * 100}%;background:var(--sage)"></i><i style="width:${no / g.length * 100}%;background:#D9CDD1"></i></div></a>
     <a class="stat" href="#checklist" style="color:inherit;text-decoration:none"><b>${done}/${its.length}</b><span>done</span><div class="meter"><i style="width:${pct * 100}%;background:var(--rose)"></i></div></a>
@@ -748,11 +756,33 @@ function inspSheet(x, prefill = "") {
       del: isNew ? null : { label: "Remove board", run: () => remove("insp", x.id) }
     });
 }
+const DRESS = ["Casual", "Dressy casual", "Garden party", "Cocktail", "Sundress and florals", "Wear pink", "Wear neutrals"];
+function lookSheet() {
+  const e = S.event;
+  openSheet("Theme and dress code",
+    `<section class="group"><div class="cells">${fld("Theme", "theme", e.theme, 'placeholder="Farmers market" maxlength="120" autocomplete="off"')}</div><p class="foot">The look, colors or idea for the party. Optional.</p></section>` +
+    `<section class="group"><div class="cells">${fld("Dress code", "dress_code", e.dress_code, 'placeholder="Optional" maxlength="120" list="dresslist" autocomplete="off"')}<datalist id="dresslist">${DRESS.map(d => `<option value="${d}">`).join("")}</datalist></div></section>` +
+    `<div class="chips wrap dresschips">${DRESS.map(d => `<button type="button" data-act="dresspick" data-v="${d}" aria-pressed="${e.dress_code === d}">${d}</button>`).join("")}</div>`,
+    {
+      onDone: async fd => {
+        const theme = clean(String(fd.get("theme") || "").slice(0, 120)), dress_code = clean(String(fd.get("dress_code") || "").slice(0, 120));
+        if (theme === (e.theme || null) && dress_code === (e.dress_code || null)) return true;
+        const was = { theme: e.theme, dress: e.dress_code };
+        const ok = await updateEvent({ theme, dress_code });
+        if (ok) {
+          if (theme !== (was.theme || null)) log(theme ? `set the theme to ${theme}` : "removed the theme");
+          if (dress_code !== (was.dress || null)) log(dress_code ? `set the dress code to ${dress_code}` : "removed the dress code");
+        }
+        return ok;
+      }
+    });
+}
 function detailsSheet() {
   const e = S.event;
   openSheet("Event details",
     box(fld("Name", "name", e.name, "required") + fld("Type", "kind", e.kind, 'placeholder="Baby shower"') + fld("For", "honoree", e.honoree, 'placeholder="Optional"')) +
     box(fld("Date", "event_date", e.event_date, 'type="date"') + fld("Start time", "start_time", e.start_time ? e.start_time.slice(0, 5) : "", 'type="time"') + `<button type="button" class="field" data-act="venue" style="width:100%"><label style="text-align:left">Venue</label><span style="flex:1;text-align:right;color:var(--mute);white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${esc(e.venue || "Not set yet")}</span>${chev}</button>`) +
+    box(`<button type="button" class="field" data-act="look" style="width:100%"><label style="text-align:left">Theme and dress</label><span style="flex:1;text-align:right;color:var(--mute);white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${esc([e.theme, e.dress_code].filter(Boolean).join(", ") || "Not set yet")}</span>${chev}</button>`) +
     box(fld("Budget", "budget", e.budget_cents != null ? (e.budget_cents / 100).toFixed(0) : "", 'inputmode="decimal" placeholder="Optional"')),
     {
       onDone: async fd => {
@@ -827,6 +857,8 @@ document.addEventListener("click", async ev => {
     }
     case "help": { if (!me) { whoSheet(true); break; } const a = find("acts", id); if (await update("acts", id, { helper: me })) { toast(`Thanks! You're helping with ${a.title}`); log(`is helping with ${a.title}`); } break; }
     case "item": itemSheet(find("items", id)); break;
+    case "look": lookSheet(); break;
+    case "dresspick": { const f = $("#f-dress_code"); if (f) { f.value = f.value === v ? "" : v; document.querySelectorAll(".dresschips button").forEach(x => x.setAttribute("aria-pressed", String(x.dataset.v === f.value))); } break; }
     case "showextras": { $("#extras").hidden = false; b.remove(); $("#f-store")?.focus(); break; }
     case "additem": itemSheet(null); break;
     case "list": ui.list = v; render(); break;
