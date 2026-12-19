@@ -11,7 +11,7 @@ const APP = path.join(__dirname, "..");
 const html = fs.readFileSync(path.join(APP, "index.html"), "utf8").replace(/<script[^>]*src=[^>]*><\/script>/g, "").replace(/<link[^>]*>/g, "");
 const appJs = fs.readFileSync(path.join(APP, "app.js"), "utf8");
 
-const EVENT = { id: "e1", code: "GROWN7", share_key: "k".repeat(24), name: "Locally Grown", kind: "Baby shower", honoree: "Ashleigh", event_date: "2027-03-21", start_time: null, venue: null, venue_address: null, venue_lat: null, venue_lng: null, budget_cents: null };
+const EVENT = { id: "e1", code: "GROWN7", guest_code: "GST4KW", share_key: "k".repeat(24), name: "Locally Grown", kind: "Baby shower", honoree: "Ashleigh", event_date: "2027-03-21", start_time: null, venue: null, venue_address: null, venue_lat: null, venue_lng: null, budget_cents: null };
 const seed = () => ({
   events: [EVENT],
   helpers: ["Ashleigh", "Jen", "Lynn", "Group"].map((name, i) => ({ id: "h" + i, event_id: "e1", name, is_owner: i === 0, sort: i })),
@@ -32,7 +32,7 @@ const seed = () => ({
 const tick = (ms = 0) => new Promise(r => setTimeout(r, ms));
 async function settle(w) { for (let i = 0; i < 6; i++) await tick(0); }
 
-async function boot() {
+async function boot(url = "https://ashleighs-parties.vercel.app/?k=GROWN7#home") {
   const fake = makeFake(seed());
   const errors = [];
   const vc = new VirtualConsole();
@@ -41,7 +41,7 @@ async function boot() {
     if (/Not implemented: navigation|scrollTo/.test(m)) return;
     errors.push(m + (e.detail ? " " + (e.detail.stack || "").split("\n").slice(0, 3).join(" | ") : ""));
   });
-  const dom = new JSDOM(html, { runScripts: "outside-only", url: "https://ashleighs-parties.vercel.app/?k=GROWN7#home", virtualConsole: vc, pretendToBeVisual: true });
+  const dom = new JSDOM(html, { runScripts: "outside-only", url, virtualConsole: vc, pretendToBeVisual: true });
   const w = dom.window;
   w.scrollTo = () => {};
   w.matchMedia = () => ({ matches: false });
@@ -162,6 +162,18 @@ const actions = fc.oneof(
   fc.nat().map(i => ({ name: "open design full screen " + i, run: async t => { await go(t, "ideas"); await click(t, pick($$(t.d, "[data-act=opendesign]"), i)); } })),
   fc.constant({ name: "close full-screen design", run: async t => { await click(t, t.d.querySelector("#dview:not([hidden]) [data-act=closedesign]")); } }),
   fc.constant({ name: "open design help", run: async t => { await go(t, "ideas"); await click(t, t.d.querySelector("[data-act=designhelp]")); } }),
+  fc.tuple(fc.array(fc.nat(), { minLength: 1, maxLength: 5 }), fc.constantFrom("", "Ashleigh", "Jen", "Lynn")).map(([picks, who]) => ({ name: `claim several ${JSON.stringify(picks)} for ${who || "(default)"}`, mut: true, check: "claim", run: async t => {
+    await go(t, "claim");
+    for (const i of picks) await click(t, pick($$(t.d, "[data-act=pick]"), i));
+    const chosen = $$(t.d, "[data-act=pick][aria-pressed=true]").map(b => b.dataset.id);
+    const sel = t.d.getElementById("claimfor");
+    if (sel && who && [...sel.options].some(o => o.value === who)) { sel.value = who; sel.dispatchEvent(new t.w.Event("change", { bubbles: true })); }
+    t.claim = { ids: chosen, who: sel ? sel.value : "" };
+    await click(t, t.d.querySelector("[data-act=claimgo]")); await tick(5); await settle(t.w);
+  } })),
+  fc.constant({ name: "open the needs-someone page from the checklist", run: async t => { await go(t, "checklist"); const a = t.d.querySelector("a.needbar"); if (a) await go(t, "claim"); } }),
+  fc.constant({ name: "clear claim picks", run: async t => { await go(t, "claim"); await click(t, t.d.querySelector("[data-act=pickclear]")); } }),
+  fc.constantFrom("guests", "more").map(v => ({ name: "open guest RSVP link from " + v, run: async t => { await go(t, v); await click(t, t.d.querySelector("[data-act=guestlink]")); } })),
   fc.constant({ name: "next save fails", fail: true, run: async t => { t.fake.ctl.failNext = true; } }),
   fc.constant({ name: "cancel any sheet", run: async t => { await click(t, t.d.querySelector("[data-act=close]")); } })
 );
@@ -213,6 +225,13 @@ function checkRules(t, step) {
   else if (dv && !dv.hidden && !/^https:\/\/www\.canva\.com\/design\/[^?]+\/view$/.test(dv.querySelector("a.dvopen").getAttribute("href"))) problems.push("Open in Canva doesn't go to the design's view page");
   const v = t.d.getElementById("viewer");
   if (v && !v.hidden && !v.querySelector("img")) problems.push("pin viewer open with no image");
+  if (t.w.location.hash === "#claim" && !sheetOpen(t)) {
+    const rows = $$(t.d, "[data-act=pick]").length, open = db.items.filter(i => !i.assignee && !i.done).length;
+    if (rows !== open) problems.push(`needs-someone page lists ${rows} items, database has ${open} without an owner`);
+    const n = $$(t.d, "[data-act=pick][aria-pressed=true]").length, b = t.d.querySelector("[data-act=claimgo]");
+    if (n && (!b || !b.textContent.includes(String(n)))) problems.push(`${n} items picked but the claim button doesn't say ${n}`);
+    if (!n && b) problems.push("claim button showing with nothing picked");
+  }
   return problems;
 }
 
@@ -246,6 +265,12 @@ async function runSequence(seq) {
         if (!a.want && added === 0 && !sheetOpen(t)) p.push("refused design closed the sheet without saying why");
         if (!a.want && added === 0 && !t.d.getElementById("toast").textContent.trim()) p.push("refused design showed no message");
       }
+      if (a.check === "claim" && t.claim && t.claim.ids.length && t.claim.who && !before.failArmed) {
+        const wrong = t.claim.ids.map(id => t.fake.db.items.find(i => i.id === id)).filter(i => i && i.assignee !== t.claim.who);
+        if (wrong.length) p.push(`claimed ${t.claim.ids.length} items for ${t.claim.who} but ${wrong.length} ended up with someone else`);
+        if (!t.d.getElementById("toast").textContent.trim()) p.push("claiming several items showed no message");
+      }
+      t.claim = null;
       if (t.skipWhen) { t.skipWhen = false; t.lastItem = null; }
       if (a.check === "when" && t.lastItem) {
         const it = t.lastItem;
@@ -256,6 +281,60 @@ async function runSequence(seq) {
         if (a.when === "month" && !/^(Early|Mid|Late) [A-Z][a-z]{2}$/.test(it.timing || "")) p.push(`chose Sometime in but saved ${it.timing}`);
         if (it.due_time && !it.due_date) p.push("time saved without a date");
         t.lastItem = null;
+      }
+      if (p.length) return { ok: false, problems: p, steps: log };
+    }
+  } finally { t.w.close(); }
+  return { ok: true };
+}
+
+// ---------- guest RSVP page: random guest sessions ----------
+const GUEST_NAMES = fc.oneof(fc.constantFrom("Anna", "anna loyd", "  LOGAN  ", "Ann", "Rach", "Karen", "Jo?", "Zed", "a", "Lo", "%", "Rachel Rikard"), text);
+const guestActions = fc.oneof(
+  GUEST_NAMES.map(q => ({ name: `guest searches ${JSON.stringify(q)}`, run: async t => { const f = t.d.querySelector("#gfind"); if (!f) return; t.lastQ = q; f.elements.gname.value = q; f.dispatchEvent(new t.w.Event("submit", { cancelable: true, bubbles: true })); await tick(5); await settle(t.w); } })),
+  fc.nat().map(i => ({ name: "guest picks result " + i, run: async t => click(t, pick($$(t.d, "[data-act=gpick]"), i)) })),
+  fc.tuple(fc.constantFrom("Yes", "No", ""), fc.oneof(fc.constant(""), text)).map(([v, note]) => ({ name: `guest answers ${v || "(nothing)"} note ${JSON.stringify(note)}`, check: "rsvp", v, note, run: async t => {
+    if (!t.d.querySelector("#ganswer")) return;
+    t.answering = t.guestFor();
+    if (v) await click(t, t.d.querySelector(`[data-act=gans][data-v="${v}"]`));
+    const f = t.d.querySelector("#ganswer"); f.elements.gnote.value = note;
+    f.dispatchEvent(new t.w.Event("submit", { cancelable: true, bubbles: true })); await tick(5); await settle(t.w);
+  } })),
+  fc.constant({ name: "guest taps That's not me", run: async t => click(t, t.d.querySelector("[data-act=gnotme]")) }),
+  fc.constant({ name: "guest taps Change my RSVP", run: async t => click(t, t.d.querySelector("[data-act=gchange]")) }),
+  fc.constant({ name: "guest opens Add to calendar", run: async t => click(t, t.d.querySelector("[data-act=gcal]")) }),
+  fc.constant({ name: "guest closes a panel", run: async t => click(t, t.d.querySelector("[data-act=close]")) }),
+  fc.constant({ name: "guest's next save fails", fail: true, run: async t => { t.fake.ctl.failNext = true; } })
+);
+async function runGuestSequence(seq) {
+  const t = await boot("https://ashleighs-parties.vercel.app/?g=gst4kw");
+  t.guestFor = () => { const h = t.d.querySelector("#rsvp h2"); const m = h && h.textContent.match(/^Hi, (.+?)! /); return m ? m[1] : null; };
+  const log = [];
+  try {
+    for (const a of seq) {
+      const before = { act: t.fake.db.activity.length, guests: JSON.stringify(t.fake.db.guests), failArmed: t.fake.ctl.failNext };
+      await a.run(t); await tick(5); await settle(t.w);
+      log.push(a.name);
+      const p = [];
+      const txt = t.d.getElementById("app").textContent;
+      if (t.errors.length) p.push("script error: " + t.errors.join(" ;; "));
+      if (t.d.querySelector(".pbt-inject")) p.push("typed text was turned into HTML (injection)");
+      if (/\bNaN\b|\bundefined\b|\[object Object\]/.test(txt) && !/undefined|NaN|object Object/.test(JSON.stringify(t.fake.db.guests) + (t.lastQ || ""))) p.push("broken value shown on the guest page");
+      if (t.fake.ctl.tableCalls) p.push("the guest page read or wrote a table directly instead of the guest functions");
+      if (t.w.localStorage.getItem("pp-key")) p.push("opening a guest link saved a party key on the device");
+      if (!t.d.querySelector("h1") || !txt.includes(EVENT.name)) p.push("guest page doesn't show the party name");
+      if (!t.d.getElementById("tabbar").hidden) p.push("guests can see the planning tabs");
+      for (const g of t.fake.db.guests) if (g.last_name && g.last_name.length > 2 && txt.includes(g.last_name)) { p.push("a guest's full last name is shown on the guest page"); break; }
+      if (a.check === "rsvp" && t.answering) {
+        const changed = JSON.stringify(t.fake.db.guests) !== before.guests;
+        if (a.v && !before.failArmed) {
+          if (!t.fake.db.guests.some(x => x.rsvp === a.v && x.first_name === t.answering)) p.push(`guest answered ${a.v} but it wasn't saved`);
+          if (t.fake.db.activity.length === before.act) p.push("guest RSVP saved but not in Recent activity");
+          if (!t.d.querySelector(".gdone")) p.push("guest RSVP saved but no thank-you shown");
+        }
+        if (!a.v && changed) p.push("RSVP saved without choosing yes or no");
+        if ((!a.v || before.failArmed) && !changed && !t.d.getElementById("toast").textContent.trim()) p.push("unsent RSVP showed no message");
+        t.answering = null;
       }
       if (p.length) return { ok: false, problems: p, steps: log };
     }
@@ -276,6 +355,12 @@ async function runSequence(seq) {
     }
     return true; // keep exploring; we collect every distinct problem instead of stopping at the first
   }), { numRuns: runs, seed: Number(process.argv[3] || Date.now() % 100000) });
-  console.log(`\n${runs} random sessions. Distinct problems: ${found.size}`);
+  const guestRuns = Math.max(20, Math.round(runs / 3));
+  await fc.assert(fc.asyncProperty(fc.array(guestActions, { minLength: 1, maxLength: 14 }), async seq => {
+    const r = await runGuestSequence(seq);
+    if (!r.ok) for (const p of r.problems) { const key = p.replace(/".*?"|\d+/g, "…").slice(0, 120); if (!found.has(key)) found.set(key, { example: p, steps: r.steps.slice(-6) }); }
+    return true;
+  }), { numRuns: guestRuns, seed: Number(process.argv[3] || Date.now() % 100000) });
+  console.log(`\n${runs} random sessions and ${guestRuns} guest sessions. Distinct problems: ${found.size}`);
   for (const [k, v] of found) console.log(`\n• ${v.example}\n  last steps: ${v.steps.join(" → ")}`);
 })();
