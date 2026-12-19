@@ -202,7 +202,7 @@ function home() {
     : fact(I.map, "venue", `<span class="ph">Add the venue</span>`, "A restaurant, a park or a home address.");
   const chip = (label, val, ph) => val ? `<button class="invchip" data-act="look"><span>${label}</span> ${esc(val)}</button>` : `<button class="invchip add" data-act="look">${ph}</button>`;
   const look = !e.theme && !e.dress_code ? chip("", "", "+ Add a theme or dress code") : chip("Theme", e.theme, "+ Add a theme") + chip("Dress code", e.dress_code, "+ Add a dress code");
-  const hero = `<section class="invite">
+  const hero = `<section class="invite deco live">${band()}
     ${count ? `<div class="invcount">${count}</div>` : ""}
     <div class="invkind">${esc(e.kind)}${e.honoree ? ` for ${esc(e.honoree)}` : ""}</div>
     <h2 class="invname">${esc(e.name)}</h2>
@@ -718,14 +718,23 @@ function budget() {
 const VIEWS = { home, checklist, guests, more, menu, activities, ideas, budget, claim };
 
 /* ---------- Colors and style: each party's own look for the app ---------- */
-// Saved per party in events.look as { preset, accent, bg, font, photo }. "photo" is only a stamp of when the
-// header photo changed; the photo itself is a small JPEG in look_photos, fetched again only when the stamp changes.
+// Saved per party in events.look as { preset, accent, accent2, bg, font, pattern, photo }. "photo" is only a stamp of when
+// the header photo changed; the photo itself is a small JPEG in look_photos, fetched again only when the stamp changes.
+// accent2 is the second color (confetti, dots, the card behind a scalloped band); pattern decorates the invitation cards.
 const LOOKS = [
-  ["blush", "Blush", "#E0607E", "#F7F1F2", "rounded"], ["lavender", "Lavender", "#9B7BD4", "#F4F1F8", "rounded"],
-  ["sky", "Sky blue", "#4F8FD0", "#EFF4F9", "rounded"], ["sage", "Sage", "#7FA37A", "#F2F5EF", "rounded"],
-  ["butter", "Butter", "#E2B33C", "#FAF6EA", "rounded"], ["peach", "Peach", "#E98A63", "#FBF3EF", "rounded"],
-  ["champagne", "Champagne", "#B8946A", "#F7F3EE", "serif"], ["navy", "Navy", "#3E5C8A", "#F2F4F7", "serif"]
+  { k: "blush", n: "Blush and bows", a: "#E0607E", a2: "#F6E7B8", bg: "#F7F1F2", f: "rounded", p: "confetti" },
+  { k: "garden", n: "Garden party", a: "#5F86C2", a2: "#A9BC8C", bg: "#F4F5EE", f: "serif", p: "stripe" },
+  { k: "lavender", n: "Lavender fields", a: "#9478C8", a2: "#B7C6A0", bg: "#F5F2F8", f: "serif", p: "dots" },
+  { k: "lemonade", n: "Lemonade stand", a: "#E0AE2E", a2: "#F2A7A0", bg: "#FBF7EA", f: "rounded", p: "gingham" },
+  { k: "peach", n: "Peach orchard", a: "#E8875F", a2: "#B3C496", bg: "#FBF4EF", f: "rounded", p: "dots" },
+  { k: "berry", n: "Berry picnic", a: "#C9587D", a2: "#F4C9D5", bg: "#FAF2F4", f: "rounded", p: "gingham" },
+  { k: "seaside", n: "Seaside", a: "#3F86AE", a2: "#EAD9B5", bg: "#F0F5F7", f: "clean", p: "stripe" },
+  { k: "little-blue", n: "Little blue", a: "#5B95D6", a2: "#F3E2A2", bg: "#F0F5FB", f: "rounded", p: "confetti" },
+  { k: "champagne", n: "Champagne toast", a: "#B8946A", a2: "#E9DCC8", bg: "#F8F4EE", f: "serif", p: "confetti" },
+  { k: "winter", n: "Winter white", a: "#7A90B4", a2: "#D5DEEA", bg: "#F4F6F9", f: "serif", p: "dots" }
 ];
+const PATTERNS = [["confetti", "Confetti"], ["stripe", "Stripes"], ["gingham", "Gingham"], ["dots", "Dots"], ["plain", "Plain"]];
+const presetLook = p => ({ preset: p.k, accent: p.a, accent2: p.a2, bg: p.bg, font: p.f, pattern: p.p });
 const FONTS = [["rounded", "Rounded"], ["serif", "Elegant"], ["clean", "Simple"]];
 const FONT_CSS = { rounded: 'ui-rounded,"SF Pro Rounded",Nunito,system-ui,sans-serif', serif: '"Iowan Old Style","Palatino Linotype",Palatino,Georgia,ui-serif,serif', clean: '-apple-system,BlinkMacSystemFont,"SF Pro Display",system-ui,"Segoe UI",Roboto,sans-serif' };
 const HEX = /^#[0-9a-f]{6}$/i;
@@ -737,25 +746,28 @@ const lum = h => { const [r, g, b] = hexRgb(h).map(v => { v /= 255; return v <= 
 const contrast = (a, b) => { const x = lum(a), y = lum(b); return (Math.max(x, y) + .05) / (Math.min(x, y) + .05); };
 // Darken a color just until it reads against every background given (text on white, white on buttons).
 function darkenTo(h, against, ratio) { let c = h; for (let i = 0; i < 40 && against.some(x => contrast(c, x) < ratio); i++) c = mixHex(c, "#1D1A1C", .07); return c; }
-const lookName = l => { const p = LOOKS.find(x => x[0] === l.preset); return p ? p[1] : "Your own colors"; };
+const lookName = l => { const p = LOOKS.find(x => x.k === l.preset); return p ? p.n : "Your own colors"; };
 // Anyone with the party link can write events.look, so every value is checked before it reaches the page.
 function cleanLook(l) {
   l = l && typeof l === "object" ? l : {};
-  const p = LOOKS.find(x => x[0] === l.preset) || (HEX.test(l.accent) ? null : LOOKS[0]);
+  const p = LOOKS.find(x => x.k === l.preset) || (HEX.test(l.accent) ? null : LOOKS[0]);
+  const accent = HEX.test(l.accent) ? l.accent.toUpperCase() : p.a;
   return {
-    preset: p ? p[0] : null,
-    accent: HEX.test(l.accent) ? l.accent.toUpperCase() : p[2],
-    bg: HEX.test(l.bg) ? l.bg.toUpperCase() : p ? p[3] : mixHex(l.accent, "#FFFFFF", .92),
-    font: FONT_CSS[l.font] ? l.font : p ? p[4] : "rounded",
+    preset: p ? p.k : null, accent,
+    accent2: HEX.test(l.accent2) ? l.accent2.toUpperCase() : p ? p.a2 : mixHex(accent, "#FFFFFF", .6),
+    bg: HEX.test(l.bg) ? l.bg.toUpperCase() : p ? p.bg : mixHex(accent, "#FFFFFF", .92),
+    font: FONT_CSS[l.font] ? l.font : p ? p.f : "rounded",
+    pattern: PATTERNS.some(x => x[0] === l.pattern) ? l.pattern : p ? p.p : "confetti",
     photo: typeof l.photo === "string" && l.photo ? l.photo.slice(0, 40) : null
   };
 }
-const isDefaultLook = l => l.preset === "blush" && l.accent === LOOKS[0][2] && l.bg === LOOKS[0][3] && l.font === "rounded";
+const isDefaultLook = l => { const d = presetLook(LOOKS[0]); return Object.keys(d).every(k => l[k] === d[k]); };
 function lookTokens(l) {
   let bg = l.bg; for (let i = 0; i < 20 && lum(bg) < .8; i++) bg = mixHex(bg, "#FFFFFF", .2);  // the app stays light
   const a = l.accent, mute = darkenTo(mixHex("#8C8589", a, .12), ["#FFFFFF"], 3.5), [mr, mg, mb] = hexRgb(mute), [br, bgG, bb] = hexRgb(bg);
   return {
     "--rose": darkenTo(a, ["#FFFFFF"], 2.6), "--rose-ink": darkenTo(a, ["#FFFFFF", bg], 4.5), "--petal": mixHex(a, "#FFFFFF", .84),
+    "--accent2": l.accent2, "--leaf": mixHex(l.accent2, "#FFFFFF", .62),
     "--bg": bg, "--sep": mixHex(mixHex(bg, "#000000", .06), a, .06), "--mute": mute, "--ink": mixHex("#1D1A1C", a, .05),
     "--bar": `rgba(${br},${bgG},${bb},.82)`, "--fill": `rgba(${mr},${mg},${mb},.12)`, "--round": FONT_CSS[l.font]
   };
@@ -766,7 +778,8 @@ function applyLook(raw) {
   const t = raw && !isDefaultLook(l) ? lookTokens(l) : null;
   for (const k of TOKEN_KEYS) root.removeProperty(k);
   if (t) for (const [k, v] of Object.entries(t)) root.setProperty(k, v);
-  const meta = document.querySelector('meta[name="theme-color"]'); if (meta) meta.content = t ? t["--bg"] : LOOKS[0][3];
+  document.documentElement.dataset.pat = l.pattern;
+  const meta = document.querySelector('meta[name="theme-color"]'); if (meta) meta.content = t ? t["--bg"] : LOOKS[0].bg;
 }
 // The header photo, shown on Home and on the guest page.
 let photo = { at: null, src: null };
@@ -821,17 +834,24 @@ function styleSheet() {
     { onDone: styleSave });
   styleShow();
 }
+// A look's tokens as inline CSS, so a card can show a look other than the one the page is in.
+const lookVars = l => Object.entries(lookTokens(l)).map(([k, v]) => `${k}:${v}`).join(";");
+// The decoration on the invitation cards: a patterned band with a scalloped edge, or confetti. "live" bands follow
+// the page's own look (the data-pat attribute on <html>); others carry their own pattern.
+const band = pat => `<span class="band${pat ? "" : " live"}"${pat ? ` data-pat="${pat}"` : ""} aria-hidden="true"></span>`;
 const styleFields = () =>
-    `<section class="group"><h2>Pick a look</h2><div class="swatches">${LOOKS.map(([k, n, a, bg]) => `<button type="button" class="swatch" data-act="stylepick" data-v="${k}" aria-pressed="false"><span class="sw" style="background:${bg}"><i style="background:${a}"></i></span><span>${n}</span></button>`).join("")}</div></section>` +
-    `<section class="group"><h2>Your own colors</h2><div class="cells">
+    `<section class="group"><h2>Pick a look</h2><div class="lookgrid">${LOOKS.map(p => `<button type="button" class="lookcard deco" data-pat="${p.p}" data-act="stylepick" data-v="${p.k}" aria-pressed="false" style="${lookVars(presetLook(p))}">${band(p.p)}<span class="lkname">${p.n}</span><span class="lkfoot"><span class="lkpill">RSVP</span><span class="lkdots"><i style="background:${p.a}"></i><i style="background:${p.a2}"></i></span></span></button>`).join("")}</div></section>` +
+    `<section class="group"><h2>Make it your own</h2><div class="cells">
       <div class="field"><label for="f-accent">Main color</label><input type="color" id="f-accent" name="accent" class="colorpick"></div>
+      <div class="field"><label for="f-accent2">Second color</label><input type="color" id="f-accent2" name="accent2" class="colorpick"></div>
       <div class="field"><label for="f-bg">Background</label><input type="color" id="f-bg" name="bg" class="colorpick"></div></div>
       <p class="foot">Light backgrounds work best. Very dark ones are lightened so everything stays easy to read.</p></section>` +
+    `<section class="group"><h2>Pattern</h2><div class="patgrid" role="group" aria-label="Pattern">${PATTERNS.map(([k, n]) => `<button type="button" class="patpick" data-act="stylepat" data-v="${k}" aria-pressed="false"><span class="patsw deco" data-pat="${k}">${band(k)}</span><span>${n}</span></button>`).join("")}</div></section>` +
     `<section class="group"><h2>Headings</h2><div class="seg" role="group" aria-label="Heading style">${FONTS.map(([k, n]) => `<button type="button" data-act="stylefont" data-v="${k}" aria-pressed="false" style="font-family:${esc(FONT_CSS[k])}">${n}</button>`).join("")}</div></section>` +
     `<section class="group"><h2>From a photo</h2><div class="cells" id="stylephoto"></div><p class="foot">Pick a photo of the invitation, the decorations or anything in the party's colors, and the app takes its colors from it.</p></section>`;
 async function styleSave() {
   const d = styleDraft, was = cleanLook(S.event.look);
-  const next = { preset: d.preset, accent: d.accent, bg: d.bg, font: d.font, photo: was.photo }, said = [];
+  const next = { preset: d.preset, accent: d.accent, accent2: d.accent2, bg: d.bg, font: d.font, pattern: d.pattern, photo: was.photo }, said = [];
   if (d.photoNew && d.photoSrc) {
     const { error } = await db.from("look_photos").upsert({ event_id: S.event.id, photo: d.photoSrc });
     if (error) { toast(FAIL); return false; }
@@ -841,8 +861,9 @@ async function styleSave() {
     if (error) { toast(FAIL); return false; }
     next.photo = null; photo = { at: null, src: null }; said.push("removed the header photo");
   }
-  const colorsChanged = next.accent !== was.accent || next.bg !== was.bg || next.preset !== was.preset;
+  const colorsChanged = ["accent", "accent2", "bg", "preset"].some(k => next[k] !== was[k]);
   if (colorsChanged) said.unshift(next.preset ? `changed the colors to ${lookName(next)}` : "changed the party colors");
+  if (next.pattern !== was.pattern && !(colorsChanged && next.preset)) said.push(`set the pattern to ${PATTERNS.find(x => x[0] === next.pattern)[1].toLowerCase()}`);
   if (next.font !== was.font) said.push(`set the headings to ${FONTS.find(f => f[0] === next.font)[1]}`);
   if (!said.length && S.event.look) return true;
   const ok = await updateEvent({ look: next });
@@ -853,9 +874,8 @@ function styleShow() {
   const d = styleDraft; if (!d) return;
   document.querySelectorAll("[data-act=stylepick]").forEach(b => b.setAttribute("aria-pressed", String(b.dataset.v === d.preset)));
   document.querySelectorAll("[data-act=stylefont]").forEach(b => b.setAttribute("aria-pressed", String(b.dataset.v === d.font)));
-  const a = $("#f-accent"), bg = $("#f-bg");
-  if (a && a.value.toUpperCase() !== d.accent) a.value = d.accent.toLowerCase();
-  if (bg && bg.value.toUpperCase() !== d.bg) bg.value = d.bg.toLowerCase();
+  document.querySelectorAll("[data-act=stylepat]").forEach(b => b.setAttribute("aria-pressed", String(b.dataset.v === d.pattern)));
+  for (const k of ["accent", "accent2", "bg"]) { const el = $("#f-" + k); if (el && el.value.toUpperCase() !== d[k]) el.value = d[k].toLowerCase(); }
   const box = $("#stylephoto");
   if (box) box.innerHTML = (d.photoSrc ? `<div class="cell photorow"><img src="${PHOTO.test(d.photoSrc) ? d.photoSrc : ""}" alt="Header photo"><span class="main"><span class="t">Shown at the top of Home and the RSVP page</span></span><button type="button" class="navbtn" data-act="stylephotodel">Remove</button></div>` : "") +
     (d.colors.length ? `<div class="cell"><span class="main"><span class="s" style="margin-bottom:6px">Colors in your photo. Tap one to use it.</span><span class="photocolors">${d.colors.map(c => `<button type="button" data-act="stylecolor" data-v="${c}" aria-pressed="${c === d.accent}" aria-label="Use ${c}" style="background:${c}"></button>`).join("")}</span></span></div>` : "") +
@@ -867,8 +887,8 @@ async function stylePhoto(file) {
   if (!file || !/^image\//.test(file.type || "")) { toast("Choose a photo"); return; }
   let got = null; try { got = await readPhoto(file); } catch {}
   if (!got || !got.src) { toast("Couldn't read that photo. Try another one."); return; }
-  const c = got.colors[0];
-  styleSet({ photoSrc: got.src, photoNew: true, colors: got.colors, ...(c ? { accent: c, bg: mixHex(c, "#FFFFFF", .91), preset: null } : {}) });
+  const [c, c2] = got.colors;
+  styleSet({ photoSrc: got.src, photoNew: true, colors: got.colors, ...(c ? { accent: c, accent2: c2 || mixHex(c, "#FFFFFF", .6), bg: mixHex(c, "#FFFFFF", .91), preset: null } : {}) });
 }
 
 /* ---------- Sheets ---------- */
@@ -1273,11 +1293,12 @@ document.addEventListener("click", async ev => {
     case "item": itemSheet(find("items", id)); break;
     case "look": lookSheet(); break;
     case "style": styleSheet(); break;
-    case "stylepick": { const p = LOOKS.find(x => x[0] === v); if (p) styleSet({ preset: p[0], accent: p[2], bg: p[3], font: p[4] }); break; }
+    case "stylepick": { const p = LOOKS.find(x => x.k === v); if (p) styleSet(presetLook(p)); break; }
+    case "stylepat": if (PATTERNS.some(x => x[0] === v)) styleSet({ pattern: v }); break;
     case "stylefont": if (FONT_CSS[v]) styleSet({ font: v }); break;
     case "stylecolor": if (HEX.test(v || "")) styleSet({ accent: v, bg: mixHex(v, "#FFFFFF", .91), preset: null }); break;
     case "stylephotodel": styleSet({ photoSrc: null, photoNew: false, colors: [] }); break;
-    case "stylereset": { const p = LOOKS[0]; styleSet({ preset: p[0], accent: p[2], bg: p[3], font: p[4], photoSrc: null, photoNew: false, colors: [] }); break; }
+    case "stylereset": styleSet({ ...presetLook(LOOKS[0]), photoSrc: null, photoNew: false, colors: [] }); break;
     case "dresspick": { const f = $("#f-dress_code"); if (f) { f.value = f.value === v ? "" : v; document.querySelectorAll(".dresschips button").forEach(x => x.setAttribute("aria-pressed", String(x.dataset.v === f.value))); } break; }
     case "showextras": { $("#extras").hidden = false; b.remove(); $("#f-store")?.focus(); break; }
     case "additem": itemSheet(null); break;
@@ -1368,7 +1389,7 @@ document.addEventListener("change", ev => {
 document.addEventListener("input", ev => {
   if (ev.target.id === "gq") { ui.gq = ev.target.value; const l = $("#glist"); if (l) l.innerHTML = guestCells(); }
   if (ev.target.id === "vq") runVenueSearch(ev.target.value);
-  if ((ev.target.id === "f-accent" || ev.target.id === "f-bg") && HEX.test(ev.target.value)) styleSet({ [ev.target.name]: ev.target.value.toUpperCase(), preset: null });
+  if (["f-accent", "f-accent2", "f-bg"].includes(ev.target.id) && HEX.test(ev.target.value)) styleSet({ [ev.target.name]: ev.target.value.toUpperCase(), preset: null });
 });
 document.addEventListener("keydown", ev => {
   if (dview && !dview.hidden) { if (ev.key === "Escape") closeDesign(); return; }
@@ -1416,7 +1437,7 @@ function guestRender() {
   const D = guestDate(e), days = D ? Math.round((D - today()) / MS) : null;
   const look = [[palette, "Theme", e.theme], [shirt, "Dress code", e.dress_code]].filter(x => x[2]);
   app.innerHTML = `<div class="page guestpage">${banner(e.photo)}
-    <section class="hero ghero"><div>
+    <section class="hero ghero deco live">${band()}<div>
       <div class="kind">${esc(e.kind || "Party")}${e.honoree ? ` for ${esc(e.honoree)}` : ""}</div>
       <h1>${esc(e.name)}</h1>
       <div class="facts">${D ? `<span>${esc(guestWhen(e))}</span>${days > 0 ? `<span class="soon">${days === 1 ? "Tomorrow" : `In ${days} days`}</span>` : days === 0 ? `<span class="soon">Today</span>` : ""}` : `<span>Date to be announced</span>`}
@@ -1503,10 +1524,10 @@ const tplCount = t => [t.items.length && plural(t.items.length, "to-do", "to-dos
 const LIST_LABEL = { do: "To do", buy: "To buy", bring: "To bring" };
 const OB = {
   start: () => {
-    const cards = (templates || []).map(t => `<button type="button" class="tplcard" data-act="obtpl" data-v="${esc(t.slug)}" aria-pressed="${O.tpl ? O.tpl.slug === t.slug : false}" style="--c:${cleanLook(t.look).accent}"><span class="tplband"></span><span class="tplname">${esc(t.name)}</span><span class="tplblurb">${esc(t.blurb || "")}</span><span class="tplmeta">${esc(tplCount(t))}</span></button>`).join("");
+    const cards = (templates || []).map(t => `<button type="button" class="tplcard deco" data-pat="${cleanLook(t.look).pattern}" data-act="obtpl" data-v="${esc(t.slug)}" aria-pressed="${O.tpl ? O.tpl.slug === t.slug : false}" style="${lookVars(cleanLook(t.look))}">${band(cleanLook(t.look).pattern)}<span class="tplname">${esc(t.name)}</span><span class="tplblurb">${esc(t.blurb || "")}</span><span class="tplmeta">${esc(tplCount(t))}</span></button>`).join("");
     const mine = parties();
     return { title: "What are you planning?", lede: "Pick a template to start with a checklist you can change, or start from scratch.", next: false,
-      body: `<div class="tplgrid">${cards}<button type="button" class="tplcard blank" data-act="obscratch" aria-pressed="${!O.tpl && !O.copy && O.step > 0}"><span class="tplband"></span><span class="tplname">Start from scratch</span><span class="tplblurb">An empty party. Add your own checklist as you go.</span></button></div>` +
+      body: `<div class="tplgrid">${cards}<button type="button" class="tplcard blank" data-act="obscratch" aria-pressed="${!O.tpl && !O.copy && O.step > 0}"><span class="band blank" aria-hidden="true"></span><span class="tplname">Start from scratch</span><span class="tplblurb">An empty party. Add your own checklist as you go.</span></button></div>` +
         (mine.length ? group("Or copy one of your parties", mine.slice(0, 6).map(p => `<li><button type="button" class="cell tap" data-act="obcopy" data-v="${esc(p.code)}"><span class="main"><span class="t">${esc(p.name)}</span><span class="s"><span>${esc(p.kind || "Party")}</span></span></span>${chev}</button></li>`).join(""), "Copying brings over the checklist, activities, menu, helpers and colors, with nothing claimed or checked off.") : "") };
   },
   basics: () => ({ title: "The basics", lede: "You can change any of this later.", body: nameFields(O.f, O.tpl ? O.tpl.sample_name || O.tpl.name : undefined) + whenFields(O.f) }),
@@ -1584,7 +1605,7 @@ async function obCreate() {
   if (clean(f.start_time)) patch.start_time = f.start_time;
   if (clean(f.end_time)) patch.end_time = f.end_time;
   if (!O.copy && styleDraft) {
-    const d = styleDraft; patch.look = { preset: d.preset, accent: d.accent, bg: d.bg, font: d.font, photo: null };
+    const d = styleDraft; patch.look = { preset: d.preset, accent: d.accent, accent2: d.accent2, bg: d.bg, font: d.font, pattern: d.pattern, photo: null };
     if (d.photoSrc) { const { error: pe } = await c.from("look_photos").upsert({ event_id: row.id, photo: d.photoSrc }); if (!pe) patch.look.photo = new Date().toISOString(); }
   }
   const { error: ue } = await c.from("events").update(patch).eq("id", row.id);

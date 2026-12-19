@@ -30,7 +30,7 @@ def seed(long):
     return {
         "templates": [{"id": f"t{i}", "slug": f"tpl-{i}", "kind": k, "name": L(n), "blurb": L("Games, gifts and sweet treats."), "sample_name": "Ava's shower", "dress_code": "Cocktail", "sort": i,
                        "look": {"preset": p, "accent": a, "bg": b, "font": "rounded"}, "items": items, "activities": [{"title": "Advice cards", "description": "x", "timing": "During party", "needs_helper": False, "tags": []}], "menu": []}
-                      for i, (k, n, p, a, b) in enumerate([("Baby shower", "Baby shower", "blush", "#E0607E", "#F7F1F2"), ("Birthday", "Birthday party", "navy", "#3E5C8A", "#F2F4F7"), ("Dinner party", "Dinner party", "peach", "#E98A63", "#FBF3EF")])],
+                      for i, (k, n, p, a, b) in enumerate([("Baby shower", "Baby shower", "blush", "#E0607E", "#F7F1F2"), ("Birthday", "Birthday party", "garden", "#5F86C2", "#F4F5EE"), ("Dinner party", "Dinner party", "peach", "#E98A63", "#FBF3EF")])],
         "events": [{"id": "e1", "code": "GROWN7", "guest_code": "GST4KW", "theme": L("Farmers market") if long else None, "dress_code": "Garden party" if long else None, "share_key": "k" * 24, "name": L("Locally Grown"), "kind": "Baby shower", "honoree": "Ashleigh",
                     "event_date": "2027-03-21", "start_time": "14:00:00" if long else None, "end_time": "17:30:00" if long else None, "venue": L("Henri's Bakery & Deli") if long else None,
                     "venue_address": "400 Active Oval, Atlanta, Georgia" if long else None, "venue_lat": None, "venue_lng": None, "budget_cents": 50000 if long else None}],

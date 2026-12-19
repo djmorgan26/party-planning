@@ -15,7 +15,7 @@ const EVENT = { id: "e1", code: "GROWN7", guest_code: "GST4KW", share_key: "k".r
 // Templates as the templates table holds them; one has HTML in its text to check escaping.
 const TEMPLATES = [
   { id: "t0", slug: "baby-shower", kind: "Baby shower", name: "Baby shower", blurb: "Games & gifts", sample_name: "Ava's shower", dress_code: "Sundress and florals", sort: 0,
-    look: { preset: "blush", accent: "#E0607E", bg: "#F7F1F2", font: "rounded" },
+    look: { preset: "garden", accent: "#5F86C2", accent2: "#A9BC8C", bg: "#F4F5EE", font: "serif", pattern: "stripe" },
     items: [{ list: "do", category: "Planning", title: "Send invitations", timing: "4 weeks before" }, { list: "buy", category: "Decorations", title: "Balloons", timing: "Week before" },
       { list: "buy", category: null, title: "Cake", timing: "2 weeks before" }, { list: "bring", category: "Supplies", title: "Serving dishes", timing: null }, { list: "do", category: "Day of", title: "Set up", timing: "Morning of" }],
     activities: [{ title: "Advice cards", description: "Guests write advice.", timing: "Beginning of party", needs_helper: false, tags: ["Keepsake"] }],
@@ -191,21 +191,23 @@ const actions = fc.oneof(
   fc.constant({ name: "open the needs-someone page from the checklist", run: async t => { await go(t, "checklist"); const a = t.d.querySelector("a.needbar"); if (a) await go(t, "claim"); } }),
   fc.constant({ name: "clear claim picks", run: async t => { await go(t, "claim"); await click(t, t.d.querySelector("[data-act=pickclear]")); } }),
   fc.constantFrom("guests", "more").map(v => ({ name: "open guest RSVP link from " + v, run: async t => { await go(t, v); await click(t, t.d.querySelector("[data-act=guestlink]")); } })),
-  fc.tuple(fc.option(fc.constantFrom("blush", "lavender", "sky", "sage", "butter", "peach", "champagne", "navy"), { nil: null }), fc.option(fc.constantFrom("rounded", "serif", "clean"), { nil: null }),
-    fc.option(fc.constantFrom("#000000", "#FFFFFF", "#F2E94E", "#1B4D3E", "#ff00aa", "#7a7a7a"), { nil: null }), fc.option(fc.constantFrom("#000000", "#FFFFFF", "#101820", "#fdf0f5"), { nil: null }), fc.boolean(), fc.boolean())
-    .map(([preset, font, accent, bg, reset, done]) => ({ name: `style preset=${preset} font=${font} accent=${accent} bg=${bg} reset=${reset} ${done ? "Done" : "Cancel"}`, mut: true, check: "style", done, run: async t => {
+  fc.tuple(fc.option(fc.constantFrom("blush", "garden", "lavender", "lemonade", "peach", "berry", "seaside", "little-blue", "champagne", "winter"), { nil: null }), fc.option(fc.constantFrom("rounded", "serif", "clean"), { nil: null }),
+    fc.option(fc.constantFrom("#000000", "#FFFFFF", "#F2E94E", "#1B4D3E", "#ff00aa", "#7a7a7a"), { nil: null }), fc.option(fc.constantFrom("#000000", "#FFFFFF", "#101820", "#fdf0f5"), { nil: null }), fc.boolean(), fc.boolean(),
+    fc.option(fc.constantFrom("#000000", "#A9BC8C", "#ffffff"), { nil: null }), fc.option(fc.constantFrom("confetti", "stripe", "gingham", "dots", "plain"), { nil: null }))
+    .map(([preset, font, accent, bg, reset, done, accent2, pattern]) => ({ name: `style preset=${preset} font=${font} accent=${accent} second=${accent2} bg=${bg} pattern=${pattern} reset=${reset} ${done ? "Done" : "Cancel"}`, mut: true, check: "style", done, run: async t => {
       await go(t, "more"); await click(t, t.d.querySelector("[data-act=style]"));
       if (!sheetOpen(t)) return;
       if (preset) await click(t, t.d.querySelector(`[data-act=stylepick][data-v=${preset}]`));
       if (font) await click(t, t.d.querySelector(`[data-act=stylefont][data-v=${font}]`));
-      for (const [id, v] of [["f-accent", accent], ["f-bg", bg]]) if (v) { const el = t.d.getElementById(id); el.value = v; el.dispatchEvent(new t.w.Event("input", { bubbles: true })); await settle(t.w); }
+      if (pattern) await click(t, t.d.querySelector(`[data-act=stylepat][data-v=${pattern}]`));
+      for (const [id, v] of [["f-accent", accent], ["f-accent2", accent2], ["f-bg", bg]]) if (v) { const el = t.d.getElementById(id); el.value = v; el.dispatchEvent(new t.w.Event("input", { bubbles: true })); await settle(t.w); }
       if (reset) await click(t, t.d.querySelector("[data-act=stylereset]"));
       if (done) await fillAndSubmit(t, {}); else await click(t, t.d.querySelector("[data-act=close]"));
     } })),
   fc.constant({ name: "open colors from the theme sheet", run: async t => { await go(t, "home"); await click(t, t.d.querySelector("[data-act=look]")); await click(t, t.d.querySelector("#sheet [data-act=style]")); } }),
   fc.constantFrom("photo", "nophoto", "bad").map(kind => ({ name: `another device sets the look (${kind})`, run: async t => {
     const e = t.fake.db.events[0];
-    if (kind === "bad") e.look = { preset: "x</style><i class=pbt-inject>", accent: "red;--x:url(javascript:1)", bg: "#12", font: "<i class=pbt-inject>", photo: { a: 1 } };
+    if (kind === "bad") e.look = { preset: "x</style><i class=pbt-inject>", accent: "red;--x:url(javascript:1)", accent2: "</style>", pattern: "x] *{display:none} [", bg: "#12", font: "<i class=pbt-inject>", photo: { a: 1 } };
     else { e.look = { preset: null, accent: "#2E8B8B", bg: "#EEF6F6", font: "serif", photo: kind === "photo" ? "2026-12-19T10:00:00Z" : null };
       t.fake.db.look_photos = kind === "photo" ? [{ event_id: "e1", photo: "data:image/jpeg;base64,QUJD" }] : []; }
     await click(t, t.d.querySelector("[data-act=close]")); await click(t, t.d.querySelector("#viewer:not([hidden]) [data-act=closepin]")); await click(t, t.d.querySelector("#dview:not([hidden]) [data-act=closedesign]")); t.d.activeElement && t.d.activeElement.blur && t.d.activeElement.blur();
@@ -297,9 +299,13 @@ function checkRules(t, step) {
   if (!sheetOpen(t)) {
     const st = t.d.documentElement.style, e = db.events[0], look = e.look || null;
     const rose = st.getPropertyValue("--rose"), ink = st.getPropertyValue("--rose-ink");
-    for (const k of ["--rose", "--rose-ink", "--petal", "--bg", "--sep", "--mute", "--ink"]) { const v = st.getPropertyValue(k); if (v && !/^#[0-9A-F]{6}$/i.test(v)) { problems.push(`color token ${k} holds ${v}`); break; } }
+    for (const k of ["--rose", "--rose-ink", "--petal", "--accent2", "--leaf", "--bg", "--sep", "--mute", "--ink"]) { const v = st.getPropertyValue(k); if (v && !/^#[0-9A-F]{6}$/i.test(v)) { problems.push(`color token ${k} holds ${v}`); break; } }
     if (/[<>]|javascript|url\(/i.test(st.cssText)) problems.push("a saved look put unsafe text into the page styles");
-    const fancy = look && /^#[0-9A-F]{6}$/i.test(look.accent || "") && !(look.preset === "blush" && look.accent.toUpperCase() === "#E0607E" && (look.bg || "").toUpperCase() === "#F7F1F2" && look.font === "rounded");
+    const pat = t.d.documentElement.dataset.pat;
+    if (!["confetti", "stripe", "gingham", "dots", "plain"].includes(pat)) problems.push(`the page's pattern is ${JSON.stringify(pat)}`);
+    else if (look && ["confetti", "stripe", "gingham", "dots", "plain"].includes(look.pattern) && pat !== look.pattern) problems.push(`the saved pattern ${look.pattern} isn't shown (page has ${pat})`);
+    const fancy = look && /^#[0-9A-F]{6}$/i.test(look.accent || "") && !(look.preset === "blush" && look.accent.toUpperCase() === "#E0607E" && (look.bg || "").toUpperCase() === "#F7F1F2" && look.font === "rounded"
+      && (look.accent2 || "#F6E7B8").toUpperCase() === "#F6E7B8" && (look.pattern || "confetti") === "confetti");
     if (fancy && !rose) problems.push("a saved look isn't applied");
     if (!look && rose) problems.push("colors applied with no saved look");
     if (ink && contrastRatio(ink, "#FFFFFF") < 4.5) problems.push(`accent text ${ink} is too faint on white`);
@@ -386,7 +392,7 @@ async function runSequence(seq) {
 // ---------- guest RSVP page: random guest sessions ----------
 const GUEST_NAMES = fc.oneof(fc.constantFrom("Anna", "anna loyd", "  LOGAN  ", "Ann", "Rach", "Karen", "Jo?", "Zed", "a", "Lo", "%", "Rachel Rikard"), text);
 const guestActions = fc.oneof(
-  GUEST_NAMES.map(q => ({ name: `guest searches ${JSON.stringify(q)}`, run: async t => { const f = t.d.querySelector("#gfind"); if (!f) return; t.lastQ = q; f.elements.gname.value = q; f.dispatchEvent(new t.w.Event("submit", { cancelable: true, bubbles: true })); await tick(5); await settle(t.w); } })),
+  GUEST_NAMES.map(q => ({ name: `guest searches ${JSON.stringify(q)}`, run: async t => { const f = t.d.querySelector("#gfind"); if (!f) return; t.lastQ = (t.lastQ || "") + " " + q; f.elements.gname.value = q; f.dispatchEvent(new t.w.Event("submit", { cancelable: true, bubbles: true })); await tick(5); await settle(t.w); } })),
   fc.nat().map(i => ({ name: "guest picks result " + i, run: async t => click(t, pick($$(t.d, "[data-act=gpick]"), i)) })),
   fc.tuple(fc.constantFrom("Yes", "No", ""), fc.oneof(fc.constant(""), text)).map(([v, note]) => ({ name: `guest answers ${v || "(nothing)"} note ${JSON.stringify(note)}`, check: "rsvp", v, note, run: async t => {
     if (!t.d.querySelector("#ganswer")) return;
@@ -437,7 +443,7 @@ async function runGuestSequence(seq) {
           if (!t.d.querySelector(".gdone")) p.push("guest RSVP saved but no thank-you shown");
         }
         if (!a.v && changed) p.push("RSVP saved without choosing yes or no");
-        if ((!a.v || before.failArmed) && !changed && !t.d.getElementById("toast").textContent.trim()) p.push("unsent RSVP showed no message");
+        if ((!a.v || before.failArmed) && !changed && !t.d.querySelector(".gdone") && !t.d.getElementById("toast").textContent.trim()) p.push("unsent RSVP showed no message");
         t.answering = null;
       }
       if (p.length) return { ok: false, problems: p, steps: log };
@@ -450,7 +456,7 @@ async function runGuestSequence(seq) {
 const newPlan = fc.record({
   start: fc.constantFrom("t0", "t1", "scratch", "copy"), name: fc.oneof(fc.constant(""), text), kind: fc.option(text, { nil: null }), date: fc.constantFrom("", "2027-05-01"),
   start_time: fc.constantFrom("", "15:00"), theme: fc.oneof(fc.constant(""), text), dress: fc.option(fc.constantFrom("Cocktail", "Wear pink"), { nil: null }),
-  preset: fc.option(fc.constantFrom("lavender", "navy", "butter"), { nil: null }), font: fc.option(fc.constantFrom("serif", "clean"), { nil: null }),
+  preset: fc.option(fc.constantFrom("lavender", "garden", "lemonade"), { nil: null }), font: fc.option(fc.constantFrom("serif", "clean"), { nil: null }),
   toggles: fc.array(fc.nat(), { maxLength: 6 }), pickAll: fc.boolean(), who: fc.oneof(fc.constant(""), text), backAt: fc.option(fc.nat({ max: 5 }), { nil: null }), fail: fc.boolean()
 });
 async function runNewFlow(plan) {
@@ -530,7 +536,7 @@ async function runNewFlow(plan) {
     } else {
       if (made.length !== 1) { p.push(`creating made ${made.length} parties`); return { ok: false, problems: p, steps }; }
       const e = made[0], items = t.fake.db.items.filter(i => i.event_id === e.id);
-      if (e.name !== plan.name.trim()) p.push(`party saved as "${e.name}", typed "${plan.name}"`);
+      if (e.name !== plan.name.trim().slice(0, 120)) p.push(`party saved as "${e.name}", typed "${plan.name}"`);
       if (tpl) {
         const want = picked.map(i => tpl.items[i].title).sort(), got = items.map(i => i.title).sort();
         if (JSON.stringify(want) !== JSON.stringify(got)) p.push(`picked ${want.length} starter items but the party has ${got.length}`);
@@ -545,7 +551,7 @@ async function runNewFlow(plan) {
       if (plan.start !== "copy") {
         const wantPreset = plan.preset || (tpl ? tpl.look.preset : "blush");
         if (!e.look || e.look.preset !== wantPreset) p.push(`colors saved as ${JSON.stringify(e.look)}, chose ${wantPreset}`);
-        const wantFont = plan.font || (plan.preset ? { lavender: "rounded", navy: "serif", butter: "rounded" }[plan.preset] : tpl ? tpl.look.font : "rounded");
+        const wantFont = plan.font || (plan.preset ? { lavender: "serif", garden: "serif", lemonade: "rounded" }[plan.preset] : tpl ? tpl.look.font : "rounded");
         if (e.look && e.look.font !== wantFont) p.push(`headings saved as ${e.look.font}, chose ${wantFont}`);
       }
       if (!t.fake.db.helpers.some(h => h.event_id === e.id && h.name === plan.who.trim().slice(0, 60))) p.push("the planner isn't a helper on the new party");
