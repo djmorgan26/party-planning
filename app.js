@@ -42,26 +42,26 @@ if (window.supabase) {
 }
 
 /* ---------- State ---------- */
-const S = { event: null, helpers: [], items: [], guests: [], menu: [], acts: [], exp: [], insp: [], log: [], loves: [] };
+const S = { event: null, helpers: [], items: [], guests: [], menu: [], acts: [], exp: [], insp: [], designs: [], log: [], loves: [] };
 const ui = { list: "do", who: "all", gseg: "all", gq: "", pins: "all" };
 let me = null;
 
-const TABLES = { helpers: "helpers", items: "items", guests: "guests", menu: "menu_items", acts: "activities", exp: "expenses", insp: "inspiration", loves: "pin_loves" };
+const TABLES = { helpers: "helpers", items: "items", guests: "guests", menu: "menu_items", acts: "activities", exp: "expenses", insp: "inspiration", designs: "designs", loves: "pin_loves" };
 
 async function loadAll() {
   const q = (t, order = "sort") => db.from(t).select("*").order(order, { ascending: true });
-  const [ev, h, it, g, m, a, x, i, l, pl] = await Promise.all([
+  const [ev, h, it, g, m, a, x, i, l, pl, dz] = await Promise.all([
     db.from("events").select("*").limit(1).maybeSingle(),
     q("helpers"), q("items"), q("guests"), q("menu_items"), q("activities"),
     q("expenses", "created_at"), q("inspiration"),
     db.from("activity").select("*").order("created_at", { ascending: false }).limit(20),
-    db.from("pin_loves").select("*")
+    db.from("pin_loves").select("*"), q("designs")
   ]);
-  const err = [ev, h, it, g, m, a, x, i, l].find(r => r.error);
+  const err = [ev, h, it, g, m, a, x, i, l, dz].find(r => r.error);
   if (err) throw err.error;
   if (!ev.data) throw new Error("not-found");
   S.event = ev.data; S.helpers = h.data; S.items = it.data; S.guests = g.data;
-  S.menu = m.data; S.acts = a.data; S.exp = x.data; S.insp = i.data; S.log = l.data; S.loves = pl.error ? [] : pl.data;
+  S.menu = m.data; S.acts = a.data; S.exp = x.data; S.insp = i.data; S.log = l.data; S.loves = pl.error ? [] : pl.data; S.designs = dz.data;
   me = store.get("pp-me:" + S.event.id);
   const carried = store.get("pp-me-next");
   if (!me && carried) { me = carried; store.set("pp-me:" + S.event.id, me); }
@@ -139,7 +139,8 @@ function render() {
   const r = route(), tab = SUB[r] || r;
   $("#tabbar").hidden = false;
   $("#tabbar").innerHTML = TABS.map(t => `<a href="#${t[0]}" class="${t[3] ? "wide" : ""}${t[0] === "more" && SUB[r] ? " sub-current" : ""}"${t[0] === r ? ' aria-current="page"' : ""}>${svg(t[2], 1.8)}${t[1]}</a>`).join("");
-  app.innerHTML = VIEWS[r]();
+  swapKeepingDesigns(VIEWS[r]());
+  watchDesigns();
   onScroll();
   if (r === "ideas") healPinLinks();
 }
@@ -428,7 +429,7 @@ function feedPins() {
 const lovesOf = id => S.loves.filter(l => l.pin_id === id);
 const heart = filled => `<svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path d="M12 20.5s-7.5-4.6-9.3-9.2C1.4 7.8 3.6 4.5 7 4.5c2 0 3.5 1.1 5 3 1.5-1.9 3-3 5-3 3.4 0 5.6 3.3 4.3 6.8-1.8 4.6-9.3 9.2-9.3 9.2z" fill="${filled ? "currentColor" : "none"}" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/></svg>`;
 function ideas() {
-  if (!S.insp.length) return page("Ideas", `<p class="lede">Pinterest boards for the look of the party, right here in the app.</p>` + pinHelp(false), { left: back, right: addBtn("addinsp") });
+  if (!S.insp.length) return page("Ideas", `<p class="lede">Your Canva designs and Pinterest boards, right here in the app.</p>` + designsSection() + pinHelp(false), { left: back, right: addBtn("addidea") });
   S.insp.forEach(x => { if (isBoard(x.url)) loadBoard(x.url); });
   const pins = feedPins();
   const loading = S.insp.some(x => isBoard(x.url) && (!boards[x.url] || boards[x.url].status === "loading"));
@@ -440,6 +441,7 @@ function ideas() {
     return `<div class="boardhead">${b.avatar ? `<img src="${esc(b.avatar)}" alt="" width="36" height="36">` : ""}<div class="main"><b>${esc(x.caption || b.name)}</b><span>${esc(b.owner || "")}${b.owner ? ", " : ""}${b.count} pins</span></div><a class="navbtn" href="${esc(b.url)}" target="_blank" rel="noopener">Pinterest</a><button class="navbtn" data-act="insp" data-id="${x.id}" aria-label="Edit ${esc(x.caption || b.name)}">Edit</button></div>`;
   }).join("");
   return page("Ideas", `
+    ${designsSection()}<h2 class="sechead">Pinterest</h2>
     ${heads}
     <div class="chips" role="group" aria-label="Show">${chips.map(c => `<button data-act="pinfilter" data-v="${esc(c[0])}" aria-pressed="${ui.pins === c[0]}">${esc(c[1])}</button>`).join("")}</div>
     ${pins.length ? `<div class="masonry">${pins.map((p, i) => {
@@ -450,7 +452,7 @@ function ideas() {
       : loading ? `<div class="masonry">${Array.from({ length: 8 }, (_, i) => `<div class="pin skel" style="aspect-ratio:3/${3 + (i % 3)}"></div>`).join("")}</div>`
       : group("", emptyCell(ui.pins === "loved" ? "No loved pins yet" : "No pins to show", ui.pins === "loved" ? "Tap the heart on a pin to save it here for everyone." : "Check the board link, or try again in a moment."))}
     ${failed.map(x => group("", `<li><button class="cell tap" data-act="insp" data-id="${x.id}"><span class="main"><span class="t">${esc(x.caption || "Link")}</span><span class="s"><span>${isBoard(x.url) ? "Couldn't load this board's pins right now" : "This link isn't a Pinterest board, so it can't show here"}</span></span></span>${chev}</button></li>`)).join("")}
-    ${pinHelp(true)}`, { left: back, right: addBtn("addinsp") });
+    ${pinHelp(true)}`, { left: back, right: addBtn("addidea") });
 }
 
 /* Full-screen pin viewer with swipe */
@@ -491,6 +493,93 @@ async function toggleLove(pinId) {
   }
 }
 function refreshLoves() { if (route() === "ideas") render(); if (viewer && !viewer.hidden) openPin(Number(viewer.dataset.i)); }
+
+/* ---------- Canva designs: public embeds shown view-only ---------- */
+// Stored as https://www.canva.com/design/<ID>/<token>/view?embed (the database refuses anything else).
+const CANVA_EMBED = /^https:\/\/www\.canva\.com\/design\/[A-Za-z0-9_-]+\/[A-Za-z0-9_-]+\/view\?embed$/;
+const canvaView = u => u.replace(/\?embed$/, "");
+const CANVA_NOT = "That isn't a Canva design link. In Canva, tap Share → See all → Embed and copy the Smart embed link.";
+async function canvaEmbed(raw) {
+  const s = String(raw || "").trim();
+  if (!s) return { error: "Paste the Smart embed link from Canva." };
+  let found = (s.match(/(?:https?:\/\/)?(?:www\.)?canva\.com\/design\/[^\s"'<>]+/i) || [])[0];
+  if (!found) {
+    const short = (s.match(/(?:https?:\/\/)?canva\.link\/[A-Za-z0-9_-]+/i) || [])[0];
+    if (!short) return { error: CANVA_NOT };
+    try {
+      const r = await fetch(CFG.supabaseUrl + "/functions/v1/places?canva=" + encodeURIComponent(short.replace(/^(https?:\/\/)?/i, "https://")));
+      const d = await r.json();
+      if (!r.ok || !d.url) throw new Error("expand");
+      found = d.url;
+    } catch { return { error: "Couldn't open that short link. In Canva, copy the Smart embed link instead." }; }
+  }
+  const m = found.match(/canva\.com\/design\/([A-Za-z0-9_-]+)\/([A-Za-z0-9_-]+)\/(view|watch|edit)\b/i);
+  if (!m) return { error: CANVA_NOT };
+  if (m[3].toLowerCase() === "edit") return { error: "That's the editing link, which only works for you. In Canva, tap Share → See all → Embed and copy the Smart embed link." };
+  const url = `https://www.canva.com/design/${m[1]}/${m[2]}/view?embed`;
+  return url.length <= 500 ? { url } : { error: CANVA_NOT };
+}
+const expandIcon = svg('<path d="M14 4h6v6M10 20H4v-6M20 4l-7 7M4 20l7-7"/>', 2.2).replace("<svg", '<svg width="16" height="16"');
+const designSig = () => S.designs.map(d => d.id + " " + d.url + " " + d.title).join("|");
+function designsSection() {
+  const btns = `<div class="pinbtns dbtns"><button type="button" class="btn plain" data-act="designhelp">How it works</button><button type="button" class="btn" data-act="adddesign">Add a Canva design</button></div>`;
+  if (!S.designs.length) return `<section class="pinhelp" id="designs" data-sig="">
+    <div class="pinhead"><span class="pinlogo dlogo" aria-hidden="true">C</span><div><h2>Show your Canva designs</h2><p>Invitations, signs and menus you make in Canva can show here, so every helper sees the latest version. They're view only: nobody can change them from here.</p></div></div>${btns}</section>`;
+  return `<section class="designs" id="designs" data-sig="${esc(designSig())}"><h2 class="sechead">Designs</h2><div class="dgrid">${S.designs.map(d => `<article class="dcard">
+    <div class="dframe"><iframe src="${esc(CANVA_EMBED.test(d.url) ? d.url : "about:blank")}" title="${esc(d.title)}" loading="lazy" allowfullscreen allow="fullscreen" referrerpolicy="strict-origin-when-cross-origin"></iframe>
+      <div class="dfail" hidden><b>This design isn't showing</b><span>It may not be public in Canva yet, or its embed link was deleted.</span><button type="button" class="btn plain" data-act="designhelp">See how to fix it</button></div></div>
+    <div class="dfoot"><button type="button" class="dname" data-act="opendesign" data-id="${d.id}" aria-label="Open ${esc(d.title)} full screen"><span>${esc(d.title)}</span>${expandIcon}</button><button type="button" class="navbtn" data-act="design" data-id="${d.id}" aria-label="Edit ${esc(d.title)}">Edit</button></div></article>`).join("")}</div>${btns}</section>`;
+}
+// Rebuilding the page would reload every Canva frame (and lose the page being viewed), so keep the
+// designs section in place when it hasn't changed and swap everything around it.
+function swapKeepingDesigns(html) {
+  const old = app.querySelector(".page > #designs.designs");
+  if (old) {
+    const tpl = document.createElement("div"); tpl.innerHTML = html;
+    const neu = tpl.querySelector(".page > #designs.designs"), oldPage = old.parentNode, newPage = neu && neu.parentNode;
+    if (neu && neu.dataset.sig === old.dataset.sig && tpl.children.length === 1) {
+      [...oldPage.childNodes].forEach(n => { if (n !== old) n.remove(); });
+      let before = true;
+      [...newPage.childNodes].forEach(n => { if (n === neu) before = false; else if (before) oldPage.insertBefore(n, old); else oldPage.appendChild(n); });
+      return;
+    }
+  }
+  app.innerHTML = html;
+}
+// A cross-origin frame can't tell us it failed, so if one hasn't loaded 20 seconds after it
+// scrolls into view, show a calm note that points to the help steps.
+const frameLoaded = new WeakSet();
+let frameWatch = null;
+function watchDesigns() {
+  if (!window.IntersectionObserver) return;
+  frameWatch = frameWatch || new IntersectionObserver(es => es.forEach(e => {
+    if (!e.isIntersecting || e.target.dataset.timer) return;
+    e.target.dataset.timer = "1"; frameWatch.unobserve(e.target);
+    const f = e.target;
+    setTimeout(() => { if (!frameLoaded.has(f) && f.isConnected) { const n = f.parentNode.querySelector(".dfail"); if (n) n.hidden = false; } }, 20000);
+  }));
+  app.querySelectorAll(".dframe iframe:not([data-timer])").forEach(f => frameWatch.observe(f));
+}
+document.addEventListener("load", e => {
+  const f = e.target; if (!f || f.tagName !== "IFRAME") return;
+  frameLoaded.add(f);
+  const n = f.parentNode && f.parentNode.querySelector(".dfail"); if (n) n.hidden = true;
+}, true);
+
+/* Full-screen design view */
+let dview = null;
+function openDesign(id) {
+  const d = find("designs", id); if (!d || !CANVA_EMBED.test(d.url)) return;
+  if (!dview) {
+    dview = document.createElement("div"); dview.id = "dview"; dview.setAttribute("role", "dialog"); dview.setAttribute("aria-modal", "true");
+    document.body.appendChild(dview);
+  }
+  dview.setAttribute("aria-label", d.title);
+  dview.innerHTML = `<div class="vtop"><button class="vbtn" data-act="closedesign" aria-label="Close">${svg('<path d="M6 6l12 12M18 6 6 18"/>', 2.4)}</button><span class="dvtitle">${esc(d.title)}</span><a class="dvopen" href="${esc(canvaView(d.url))}" target="_blank" rel="noopener">Open in Canva</a></div>
+    <div class="dvframe"><iframe src="${esc(d.url)}" title="${esc(d.title)}" allowfullscreen allow="fullscreen" referrerpolicy="strict-origin-when-cross-origin"></iframe></div>`;
+  dview.hidden = false; document.body.style.overflow = "hidden";
+}
+function closeDesign() { if (dview && !dview.hidden) { dview.hidden = true; dview.innerHTML = ""; document.body.style.overflow = ""; } }
 
 function budget() {
   const menuCost = S.menu.reduce((s, m) => s + (m.price_cents || 0), 0);
@@ -553,6 +642,7 @@ async function insert(key, row) {
   if (key === "guests") log(`added ${data.first_name} to the guest list`);
   if (key === "acts") log(`added the activity ${data.title}`);
   if (key === "menu") log(`added ${data.name} to the menu`);
+  if (key === "designs") log(`added the design ${data.title}`);
   return true;
 }
 async function remove(key, id) {
@@ -561,7 +651,7 @@ async function remove(key, id) {
   const { error } = await db.from(TABLES[key]).delete().eq("id", id);
   if (error) { S[key].splice(idx, 0, row); render(); toast("Couldn't delete. Try again."); return false; }
   const label = row.title || row.name || row.item || row.caption || [row.first_name, row.last_name].filter(Boolean).join(" ");
-  if (label) log(key === "guests" ? `removed ${label} from the guest list` : `deleted ${label}`);
+  if (label) log(key === "guests" ? `removed ${label} from the guest list` : key === "designs" ? `removed the design ${label}` : `deleted ${label}`);
   return true;
 }
 async function updateEvent(patch) {
@@ -756,6 +846,51 @@ function inspSheet(x, prefill = "") {
       del: isNew ? null : { label: "Remove board", run: () => remove("insp", x.id) }
     });
 }
+function designSheet(d) {
+  const isNew = !d, was = d ? { title: d.title, url: d.url } : { title: "", url: "" };
+  openSheet(isNew ? "Add a Canva design" : "Design",
+    (isNew ? `<p class="lede" style="margin:4px 4px 14px">In Canva, tap <b>Share → See all → Embed → Embed</b>, then copy the <b>Smart embed link</b> and paste it here.</p>` : "") +
+    `<section class="group"><div class="cells">${fld("Name", "title", was.title, 'required maxlength="80" placeholder="Invitation" autocomplete="off"') + fld("Canva link", "url", was.url, 'required inputmode="url" autocapitalize="off" autocorrect="off" spellcheck="false" placeholder="Paste the Smart embed link"')}</div><p class="foot">A Smart embed link, a public view link, a canva.link short link or the embed code all work.</p></section>` +
+    `<div class="options"><button type="button" class="btn plain" data-act="designhelp">How to get the link</button>${isNew ? "" : `<a class="btn plain" href="${esc(canvaView(was.url))}" target="_blank" rel="noopener">Open in Canva</a>`}</div>`,
+    {
+      doneLabel: isNew ? "Add" : "Done",
+      onDone: async fd => {
+        const title = clean(String(fd.get("title") || "").slice(0, 80)); if (!title) { toast("Give the design a name."); return false; }
+        const raw = String(fd.get("url") || "").trim();
+        let url = was.url;
+        if (isNew || raw !== was.url) { const r = await canvaEmbed(raw); if (r.error) { toast(r.error); return false; } url = r.url; }
+        if (isNew) return insert("designs", { title, url });
+        if (title === was.title && url === was.url) return true;
+        const ok = await update("designs", d.id, { title, url });
+        if (ok) {
+          if (title !== was.title) log(`renamed the design ${was.title} to ${title}`);
+          if (url !== was.url) log(`replaced the Canva link for ${title}`);
+        }
+        return ok;
+      },
+      del: isNew ? null : { label: "Remove design", run: () => remove("designs", d.id) }
+    });
+}
+function designHelpSheet() {
+  openSheet("Canva designs",
+    `<section class="pinhelp"><ol class="pinsteps">
+      <li><b>Make the design public.</b> In Canva, open it and tap Share → See all → Embed → Embed. Canva warns that this makes the design public. That's expected, and it won't show here otherwise.</li>
+      <li><b>Copy the Smart embed link</b> and paste it in Add a Canva design.</li>
+    </ol></section>
+    <section class="group"><ul class="cells">
+      <li class="cell"><span class="main"><span class="t">Anyone with the link can view it</span><span class="s"><span>So don't put private details, like a home address or phone number, in the design.</span></span></span></li>
+      <li class="cell"><span class="main"><span class="t">Changes show up on their own</span><span class="s"><span>Edits you make in Canva appear here automatically, with no new link needed. Only paste a new link if you made a brand-new design, or if you deleted the embed link in Canva. Share → Embed → Delete embed link stops it showing anywhere, here included.</span></span></span></li>
+      <li class="cell"><span class="main"><span class="t">Blank or “unavailable”?</span><span class="s"><span>The embed was turned off, or the design was never made public. Make the embed again in Canva, then tap Edit on the design here and replace the link.</span></span></span></li>
+    </ul></section>
+    <div class="pinbtns"><a class="btn plain" href="https://www.canva.com/" target="_blank" rel="noopener">Open Canva</a><button type="button" class="btn" data-act="adddesign">Add a Canva design</button></div>`, {});
+}
+function addIdeaSheet() {
+  openSheet("Add to Ideas",
+    `<section class="group"><ul class="cells">
+      <li><button type="button" class="cell tap" data-act="adddesign"><span class="main"><span class="t">A Canva design</span><span class="s"><span>An invitation, sign or menu, shown view only</span></span></span>${chev}</button></li>
+      <li><button type="button" class="cell tap" data-act="addinsp"><span class="main"><span class="t">A Pinterest board</span><span class="s"><span>Its pins show here as a feed</span></span></span>${chev}</button></li>
+    </ul></section>`, {});
+}
 const DRESS = ["Casual", "Dressy casual", "Garden party", "Cocktail", "Sundress and florals", "Wear pink", "Wear neutrals"];
 function lookSheet() {
   const e = S.event;
@@ -876,6 +1011,12 @@ document.addEventListener("click", async ev => {
     case "addexp": expSheet(null); break;
     case "insp": inspSheet(find("insp", id)); break;
     case "addinsp": inspSheet(null); break;
+    case "addidea": addIdeaSheet(); break;
+    case "adddesign": designSheet(null); break;
+    case "design": designSheet(find("designs", id)); break;
+    case "designhelp": designHelpSheet(); break;
+    case "opendesign": openDesign(id); break;
+    case "closedesign": closeDesign(); break;
     case "pinfilter": ui.pins = v; render(); break;
     case "pin": openPin(Number(v)); break;
     case "pinnav": openPin(Number(viewer.dataset.i) + Number(v)); break;
@@ -924,14 +1065,15 @@ document.addEventListener("input", ev => {
   if (ev.target.id === "vq") runVenueSearch(ev.target.value);
 });
 document.addEventListener("keydown", ev => {
+  if (dview && !dview.hidden) { if (ev.key === "Escape") closeDesign(); return; }
   if (viewer && !viewer.hidden) { if (ev.key === "Escape") closePin(); if (ev.key === "ArrowRight") openPin(Number(viewer.dataset.i) + 1); if (ev.key === "ArrowLeft") openPin(Number(viewer.dataset.i) - 1); return; }
   if (ev.key === "Escape" && !$("#sheet").hidden) closeSheet();
 });
-addEventListener("hashchange", () => { closePin(); render(); scrollTo(0, 0); });
+addEventListener("hashchange", () => { closePin(); closeDesign(); render(); scrollTo(0, 0); });
 
 /* ---------- Keeping in sync ---------- */
 async function refresh() {
-  if (document.hidden || !$("#sheet").hidden || (viewer && !viewer.hidden)) return;
+  if (document.hidden || !$("#sheet").hidden || (viewer && !viewer.hidden) || (dview && !dview.hidden)) return;
   const a = document.activeElement; if (a && /INPUT|TEXTAREA|SELECT/.test(a.tagName)) return;
   try { await loadAll(); render(); } catch {}
 }

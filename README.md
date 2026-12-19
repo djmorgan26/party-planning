@@ -12,7 +12,7 @@ A party-planning app for a small group of helpers. Built first for Ashleigh's "L
 - **Guests:** RSVPs and notes.
 - **Menu:** food and drinks by section.
 - **Activities:** an order-of-the-day timeline next to activity cards (timing, description, tags, helper, "I'll help").
-- **Ideas:** Pinterest boards shown as an in-app feed you can scroll and heart, plus saved pins.
+- **Ideas:** Canva designs (invitations, signs, menus) shown view-only from their public embed links, and Pinterest boards shown as an in-app feed you can scroll and heart.
 - **Budget:** expenses against an optional budget.
 - **Parties:** create a new party (optionally copying lists, activities and menu from another one), switch between parties, and share a link or a 6-letter code.
 
@@ -28,7 +28,7 @@ There are no accounts. Each party has a secret 24-character share key and a shor
 |---|---|
 | Front end | Static `index.html`, `app.css`, `app.js`, `config.js`. Plain JavaScript, no framework, no build step. |
 | Database | Supabase project `party-planner` (ref `xnyrsyxxkzdyllamqjbx`, us-east-1). Schema snapshot in `supabase/schema.sql`. |
-| Server helpers | Supabase Edge Function `places` (`supabase/functions/places/index.ts`): venue search, static map images, Pinterest short-link expansion and public board pins. Uses Geoapify's free tier; the key is the `GEOAPIFY_KEY` function secret. |
+| Server helpers | Supabase Edge Function `places` (`supabase/functions/places/index.ts`): venue search, static map images, Pinterest and Canva short-link expansion, and public board pins. Uses Geoapify's free tier; the key is the `GEOAPIFY_KEY` function secret. |
 | Hosting | Vercel project `party-planner`. Every push to `main` deploys to production in about 30 seconds. `.vercelignore` keeps tests, docs and `supabase/` off the site. |
 
 ## Run it locally

@@ -25,7 +25,8 @@ const seed = () => ({
     .map((g, i) => ({ id: "g" + i, event_id: "e1", first_name: g[0], last_name: g[1], likely: g[2], rsvp: g[3], notes: null, sort: i })),
   menu_items: [{ id: "m0", event_id: "e1", section: "Henri's catering", name: "Pasta salad", qty: 2, servings: "20", price_cents: 7400, notes: null, sort: 0 }, { id: "m1", event_id: "e1", section: "Drinks", name: "Ice bags", qty: 3, servings: null, price_cents: null, notes: null, sort: 1 }],
   activities: [{ id: "a0", event_id: "e1", title: "Seeds of Wisdom", description: "Guest book", timing: "During shower", helper: null, needs_helper: true, sort: 0 }],
-  expenses: [], inspiration: [{ id: "p0", event_id: "e1", url: "https://www.pinterest.com/ash/baby-shower/", caption: "Vision Board", sort: 0 }], activity: [], pin_loves: []
+  expenses: [], inspiration: [{ id: "p0", event_id: "e1", url: "https://www.pinterest.com/ash/baby-shower/", caption: "Vision Board", sort: 0 }], activity: [], pin_loves: [],
+  designs: [{ id: "d0", event_id: "e1", title: "Invitation", url: "https://www.canva.com/design/DAGinvite01/aBcD_eF-12/view?embed", sort: 0, created_at: "2026-12-01T10:00:00Z" }]
 });
 
 const tick = (ms = 0) => new Promise(r => setTimeout(r, ms));
@@ -47,7 +48,15 @@ async function boot() {
   w.supabase = { createClient: () => fake.client };
   w.PARTY_CONFIG = { supabaseUrl: "https://example.supabase.co", supabaseKey: "pk" };
   const PINS = Array.from({ length: 12 }, (_, i) => ({ id: "pin" + i, image: "https://i.pinimg.com/736x/" + i + ".jpg", thumb: "https://i.pinimg.com/564x/" + i + ".jpg", w: 564, h: 564 + (i % 4) * 150, color: "#e8d", text: i % 3 ? "Pin <b>" + i + "</b>" : null, url: "https://www.pinterest.com/pin/" + i + "/" }));
-  w.fetch = async u => ({ ok: true, json: async () => String(u).includes("board=") ? { board: { name: "Baby shower", count: 12, owner: "Ashleigh", url: "https://www.pinterest.com/ash/baby-shower/" }, pins: PINS } : { places: [] } });
+  w.fetch = async u => {
+    u = String(u);
+    if (u.includes("canva=")) {  // the places function expands canva.link short links; "dead" ones can't be expanded
+      const short = decodeURIComponent(u.split("canva=")[1]);
+      if (/dead/.test(short)) return { ok: false, json: async () => ({ error: "not a Canva design link" }) };
+      return { ok: true, json: async () => ({ url: `https://www.canva.com/design/DAGshort${short.slice(-4)}/sHoRt-tok/${/edit/.test(short) ? "edit" : "view"}` }) };
+    }
+    return { ok: true, json: async () => u.includes("board=") ? { board: { name: "Baby shower", count: 12, owner: "Ashleigh", url: "https://www.pinterest.com/ash/baby-shower/" }, pins: PINS } : { places: [] } };
+  };
   w.addEventListener("error", e => errors.push("window error: " + e.message));
   w.addEventListener("unhandledrejection", e => errors.push("unhandled rejection: " + (e.reason && e.reason.stack || e.reason)));
   w.eval(appJs);
@@ -72,6 +81,26 @@ const pick = (arr, i) => arr.length ? arr[i % arr.length] : null;
 const nasty = fc.constantFrom('<i class="pbt-inject">x</i>', '"><img class="pbt-inject" src=x>', "Mom's 'big' day & stuff", "  ", "😀🎉", "a".repeat(220), "Null", "undefined");
 const text = fc.oneof(fc.string({ minLength: 1, maxLength: 30 }), nasty);
 const money = fc.oneof(fc.integer({ min: 0, max: 100000 }).map(c => (c / 100).toFixed(2)), fc.constantFrom("abc", "-5", "", "$12.50", "1,200"));
+
+// ---------- Canva links people might paste, and the embed link each should save (null = refused) ----------
+const CANVA = [
+  ["smart embed link", "https://www.canva.com/design/DAGabc123/Tok_en-9/view?utm_content=DAGabc123&utm_campaign=designshare&utm_medium=embeds&utm_source=link", "https://www.canva.com/design/DAGabc123/Tok_en-9/view?embed"],
+  ["embed link", "https://www.canva.com/design/DAGemb456/xYz789/view?embed", "https://www.canva.com/design/DAGemb456/xYz789/view?embed"],
+  ["public view link", "https://www.canva.com/design/DAGpub777/pUbLiC/view", "https://www.canva.com/design/DAGpub777/pUbLiC/view?embed"],
+  ["link without https", "canva.com/design/DAGbare11/bare-tok/view?utm_source=share", "https://www.canva.com/design/DAGbare11/bare-tok/view?embed"],
+  ["presentation watch link", "https://www.canva.com/design/DAGwatch1/w-tok/watch", "https://www.canva.com/design/DAGwatch1/w-tok/view?embed"],
+  ["canva.link short link", "https://canva.link/ab12cd34", "https://www.canva.com/design/DAGshortcd34/sHoRt-tok/view?embed"],
+  ["HTML embed code", `<div style="position: relative; width: 100%; height: 0; padding-top: 141.4286%;"><iframe loading="lazy" style="position: absolute; width: 100%; height: 100%; top: 0; left: 0; border: none;" src="https://www.canva.com/design/DAGhtml99/HtMl_tok/view?embed" allowfullscreen="allowfullscreen" allow="fullscreen"></iframe></div><a href="https://www.canva.com/design/DAGhtml99/HtMl_tok/view?utm_content=DAGhtml99&amp;utm_campaign=designshare" target="_blank" rel="noopener">Invite</a> by Ashleigh`, "https://www.canva.com/design/DAGhtml99/HtMl_tok/view?embed"],
+  ["editing link", "https://www.canva.com/design/DAGedit00/EdItTok/edit", null],
+  ["short link to an editing link", "https://canva.link/edit9999", null],
+  ["short link that won't expand", "https://canva.link/dead0000", null],
+  ["Canva home page", "https://www.canva.com/", null],
+  ["Canva website", "https://ashleigh.my.canva.site/shower", null],
+  ["another site", "https://example.com/design/DAGabc123/tok/view", null],
+  ["script link", "javascript:alert(1)//canva.com/design", null],
+  ["plain words", "my invite", null],
+  ["empty", "", null]
+];
 
 // ---------- actions: [description, mutates?, fn] ----------
 const actions = fc.oneof(
@@ -122,6 +151,17 @@ const actions = fc.oneof(
   fc.tuple(fc.nat(), fc.integer({ min: -3, max: 3 })).map(([i, n]) => ({ name: `open pin ${i}, swipe ${n}`, run: async t => { await go(t, "ideas"); await tick(10); await settle(t.w); await click(t, pick($$(t.d, "[data-act=pin]"), i)); for (let k = 0; k < Math.abs(n); k++) await click(t, t.d.querySelector(`[data-act=pinnav][data-v="${n < 0 ? -1 : 1}"]`)); } })),
   fc.constant({ name: "love inside viewer then close", run: async t => { const v = t.d.getElementById("viewer"); if (!v || v.hidden) return; await click(t, v.querySelector("[data-act=love]")); await click(t, v.querySelector("[data-act=closepin]")); } }),
   fc.constantFrom("all", "loved").map(v => ({ name: "pins filter " + v, run: async t => { await go(t, "ideas"); await click(t, t.d.querySelector(`[data-act=pinfilter][data-v=${v}]`)); } })),
+  fc.tuple(fc.constantFrom(...CANVA), text).map(([[kind, link, want], name]) => ({ name: `add design ${JSON.stringify(name)} from ${kind}`, mut: true, check: "design", want: name.trim() ? want : null, run: async t => {
+    await go(t, "ideas"); await click(t, t.d.querySelector("[data-act=addidea]")); await click(t, t.d.querySelector("#sheet [data-act=adddesign]"));
+    t.beforeDesigns = t.fake.db.designs.length;
+    await fillAndSubmit(t, { title: name, url: link }); await tick(5); await settle(t.w);
+  } })),
+  fc.tuple(fc.nat(), text).map(([i, name]) => ({ name: `rename design ${i} to ${JSON.stringify(name)}`, mut: true, run: async t => { await go(t, "ideas"); if (!(await click(t, pick($$(t.d, "[data-act=design]"), i)))) return false; await fillAndSubmit(t, { title: name }); } })),
+  fc.tuple(fc.nat(), fc.constantFrom(...CANVA)).map(([i, [kind, link]]) => ({ name: `replace design ${i} link with ${kind}`, mut: true, run: async t => { await go(t, "ideas"); if (!(await click(t, pick($$(t.d, "[data-act=design]"), i)))) return false; await fillAndSubmit(t, { url: link }); await tick(5); await settle(t.w); } })),
+  fc.nat().map(i => ({ name: "remove design " + i, mut: true, run: async t => { await go(t, "ideas"); if (!(await click(t, pick($$(t.d, "[data-act=design]"), i)))) return false; return click(t, t.d.querySelector("[data-act=sheetdel]")); } })),
+  fc.nat().map(i => ({ name: "open design full screen " + i, run: async t => { await go(t, "ideas"); await click(t, pick($$(t.d, "[data-act=opendesign]"), i)); } })),
+  fc.constant({ name: "close full-screen design", run: async t => { await click(t, t.d.querySelector("#dview:not([hidden]) [data-act=closedesign]")); } }),
+  fc.constant({ name: "open design help", run: async t => { await go(t, "ideas"); await click(t, t.d.querySelector("[data-act=designhelp]")); } }),
   fc.constant({ name: "next save fails", fail: true, run: async t => { t.fake.ctl.failNext = true; } }),
   fc.constant({ name: "cancel any sheet", run: async t => { await click(t, t.d.querySelector("[data-act=close]")); } })
 );
@@ -157,6 +197,20 @@ function checkRules(t, step) {
       if (n !== shown) { problems.push(`pin heart shows ${shown}, database has ${n}`); break; }
     }
   }
+  // Canva designs: only embed links are stored or framed, and every design has a card
+  const EMBED = /^https:\/\/www\.canva\.com\/design\/[A-Za-z0-9_-]+\/[A-Za-z0-9_-]+\/view\?embed$/;
+  const badRow = db.designs.find(d => !EMBED.test(d.url) || !d.title || [...d.title].length > 80);
+  if (badRow) problems.push(`design saved with a bad link or name: ${badRow.url}`);
+  for (const f of $$(t.d, "iframe")) if (!EMBED.test(f.getAttribute("src"))) problems.push(`frame points somewhere other than a Canva embed: ${f.getAttribute("src")}`);
+  if (t.w.location.hash === "#ideas" && !sheetOpen(t)) {
+    const cards = $$(t.d, ".dcard").length;
+    if (cards !== db.designs.length) problems.push(`ideas shows ${cards} designs, database has ${db.designs.length}`);
+    for (const d of db.designs) if (!$$(t.d, ".dname span").some(s => s.textContent === d.title)) { problems.push("a design's name is missing from its card"); break; }
+    if (!t.d.querySelector("[data-act=designhelp]")) problems.push("design help can't be reached from the Ideas page");
+  }
+  const dv = t.d.getElementById("dview");
+  if (dv && !dv.hidden && !(dv.querySelector("iframe") && dv.querySelector("a.dvopen"))) problems.push("full-screen design open without the design or Open in Canva");
+  else if (dv && !dv.hidden && !/^https:\/\/www\.canva\.com\/design\/[^?]+\/view$/.test(dv.querySelector("a.dvopen").getAttribute("href"))) problems.push("Open in Canva doesn't go to the design's view page");
   const v = t.d.getElementById("viewer");
   if (v && !v.hidden && !v.querySelector("img")) problems.push("pin viewer open with no image");
   return problems;
@@ -183,6 +237,14 @@ async function runSequence(seq) {
       if (before.failArmed && !t.fake.ctl.failNext && wrote === 0) {
         const toast = t.d.getElementById("toast").textContent;
         if (!/Couldn't/.test(toast)) p.push(`failed save showed no error message (toast: "${toast}")`);
+      }
+      if (a.check === "design" && !before.failArmed) {
+        const added = t.fake.db.designs.length - t.beforeDesigns, row = t.fake.db.designs[t.fake.db.designs.length - 1];
+        if (a.want && added !== 1) p.push(`a good Canva link was refused (${a.name})`);
+        if (a.want && added === 1 && row.url !== a.want) p.push(`saved ${row.url} instead of ${a.want}`);
+        if (!a.want && added !== 0) p.push(`a bad link or blank name was saved as a design (${a.name})`);
+        if (!a.want && added === 0 && !sheetOpen(t)) p.push("refused design closed the sheet without saying why");
+        if (!a.want && added === 0 && !t.d.getElementById("toast").textContent.trim()) p.push("refused design showed no message");
       }
       if (t.skipWhen) { t.skipWhen = false; t.lastItem = null; }
       if (a.check === "when" && t.lastItem) {

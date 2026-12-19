@@ -38,7 +38,9 @@ def seed(long):
         "menu_items": [{"id": "m0", "event_id": "e1", "section": "Henri's catering", "name": L("Tea sandwich tray, large"), "qty": 1, "servings": "100 small sandwiches", "price_cents": 10500, "notes": L("PB&J, pimento cheese, chicken salad, turkey"), "sort": 0}],
         "activities": [{"id": "a0", "event_id": "e1", "title": L("Seeds of Wisdom"), "description": "Guests take a Polaroid and sign the guest book.", "timing": "During shower", "helper": None, "needs_helper": True, "sort": 0}],
         "expenses": [{"id": "x0", "event_id": "e1", "item": L("Balloons"), "person": "Jen", "cost_cents": 4599, "created_at": "2026-12-18T10:00:00Z"}] if long else [],
-        "inspiration": [{"id": "p0", "event_id": "e1", "url": "https://www.pinterest.com/ash/baby-shower/", "caption": L("Vision Board"), "sort": 0}], "pin_loves": [{"id": "lv0", "event_id": "e1", "pin_id": "pin1", "who": "Jen"}], "activity": [{"id": "l0", "event_id": "e1", "actor": L("Jen"), "text": L("claimed Wine chiller"), "created_at": "2026-12-18T10:00:00Z"}],
+        "inspiration": [{"id": "p0", "event_id": "e1", "url": "https://www.pinterest.com/ash/baby-shower/", "caption": L("Vision Board"), "sort": 0}], "pin_loves": [{"id": "lv0", "event_id": "e1", "pin_id": "pin1", "who": "Jen"}],
+        "designs": [{"id": f"d{i}", "event_id": "e1", "title": L(t), "url": f"https://www.canva.com/design/DAG{i}abcdef/tok{i}/view?embed", "sort": i, "created_at": "2026-12-18T10:00:00Z"}
+                    for i, t in enumerate(["Invitation", "Welcome sign", "Menu card"])], "activity": [{"id": "l0", "event_id": "e1", "actor": L("Jen"), "text": L("claimed Wine chiller"), "created_at": "2026-12-18T10:00:00Z"}],
     }
 
 CHECK = r"""
@@ -48,7 +50,7 @@ CHECK = r"""
   const vis = el => { const b = r(el), s = getComputedStyle(el); return b.width > 0 && b.height > 0 && s.visibility !== "hidden" && s.display !== "none"; };
   const name = el => (el.className && typeof el.className === "string" ? "." + el.className.split(" ")[0] : el.tagName) + " '" + (el.textContent || "").trim().slice(0, 30) + "'";
   if (document.documentElement.scrollWidth > W + 1) bad.push(`page scrolls sideways (${document.documentElement.scrollWidth}px wide on a ${W}px screen)`);
-  for (const el of document.querySelectorAll("#app *, #sheet *, #tabbar *, #viewer:not([hidden]) *")) {
+  for (const el of document.querySelectorAll("#app *, #sheet *, #tabbar *, #viewer:not([hidden]) *, #dview:not([hidden]) *")) {
     if (!vis(el) || el.closest(".chips")) continue;
     const b = r(el);
     if (b.right > W + 1 && el.children.length === 0) { bad.push(`${name(el)} runs past the right edge`); break; }
@@ -58,9 +60,13 @@ CHECK = r"""
     const t = cell.querySelector(".t"); if (!t || !vis(t)) continue;
     for (const btn of cell.querySelectorAll(".claim, .pill, .v")) if (vis(btn) && overlap(t, btn)) bad.push(`${name(t)} overlaps ${name(btn)}`);
   }
+  const dv = document.querySelector("#dview:not([hidden])");
+  if (dv) { const t = dv.querySelector(".dvtitle"); for (const b of dv.querySelectorAll(".vbtn, .dvopen")) if (overlap(t, b)) bad.push(`design title ${name(t)} overlaps ${name(b)}`);
+    const f = dv.querySelector(".dvframe"); if (!f || r(f).height < 200) bad.push("full-screen design has no room for the design"); }
+  for (const c of document.querySelectorAll(".dcard")) { const f = c.querySelector(".dframe"); if (f && r(f).height < 150) bad.push("design card is too short to see the design"); }
   const h = document.querySelector("#sheet:not([hidden]) header h2");
   if (h) for (const btn of document.querySelectorAll("#sheet header .navbtn")) if (overlap(h, btn)) bad.push(`panel title ${name(h)} overlaps ${name(btn)}`);
-  if (W < 700) for (const el of document.querySelectorAll("#app [data-act], #sheet [data-act], #tabbar a, #viewer:not([hidden]) [data-act]")) {
+  if (W < 700) for (const el of document.querySelectorAll("#app [data-act], #sheet [data-act], #tabbar a, #viewer:not([hidden]) [data-act], #dview:not([hidden]) [data-act], #dview:not([hidden]) a")) {
     if (!vis(el) || el.closest(".flow")) continue;
     const b = r(el); if (b.height < 32) bad.push(`tap target too small: ${name(el)} is ${Math.round(b.height)}px tall`);
   }
@@ -79,7 +85,10 @@ FOUND = {}
 
 VIEWS = ["home", "checklist", "guests", "more", "menu", "activities", "ideas", "budget"]
 SHEETS = {"pinviewer": "[data-act=pin]", "none": None, "item": "[data-act=item]", "guest": "[data-act=guest]", "details": "[data-act=details]", "share": "[data-act=share]",
-          "newparty": "[data-act=newparty]", "venue": "[data-act=venue]", "who": "[data-act=whoami]", "expense": "[data-act=addexp]"}
+          "newparty": "[data-act=newparty]", "venue": "[data-act=venue]", "who": "[data-act=whoami]", "expense": "[data-act=addexp]",
+          "designs": None, "designview": "[data-act=opendesign]", "designfail": None, "adddesign": "[data-act=adddesign]", "editdesign": "[data-act=design]",
+          "designhelp": "[data-act=designhelp]", "addidea": "[data-act=addidea]", "nodesigns": None}
+DESIGN_CASES = ("designs", "designview", "designfail", "adddesign", "editdesign", "designhelp", "addidea", "nodesigns")
 
 @settings(max_examples=int(sys.argv[1]) if len(sys.argv) > 1 else 120, deadline=None, suppress_health_check=list(HealthCheck), phases=[Phase.generate])
 @given(width=st.integers(320, 1440), view=st.sampled_from(VIEWS), sheet=st.sampled_from(list(SHEETS)), long=st.booleans(), named=st.booleans())
@@ -93,8 +102,10 @@ def test_layout(width, view, sheet, long, named):
         if "functions/v1/places?board=" in u: return route.fulfill(status=200, content_type="application/json", body=board, headers={"Access-Control-Allow-Origin": "*"})
         return route.continue_() if u.startswith(BASE) else route.abort()
     page.route("**/*", router)
+    data = seed(long)
+    if sheet == "nodesigns": data["designs"] = []
     page.add_init_script(FAKE + f"""
-      const __f = makeFake({json.dumps(seed(long))});
+      const __f = makeFake({json.dumps(data)});
       window.supabase = {{ createClient: () => __f.client }};
       {'localStorage.setItem("pp-me:e1", "Jen");' if named else ''}
     """)
@@ -114,10 +125,15 @@ def test_layout(width, view, sheet, long, named):
             page.evaluate("location.hash='more'"); page.wait_for_timeout(80)
         if sheet == "pinviewer":
             page.evaluate("location.hash='ideas'"); page.wait_for_timeout(250)
+        if sheet in DESIGN_CASES:
+            page.evaluate("location.hash='ideas'"); page.wait_for_timeout(250)
         if sheet == "venue":
             page.evaluate("location.hash='home'"); page.wait_for_timeout(80)
         page.evaluate(f"document.querySelector('{target}')?.click()")
         page.wait_for_timeout(120)
+    if sheet in ("designs", "designfail", "nodesigns"):
+        page.evaluate("location.hash='ideas'"); page.wait_for_timeout(250)
+        if sheet == "designfail": page.evaluate("document.querySelectorAll('.dfail').forEach(n => n.hidden = false)")
     problems = page.evaluate(CHECK)
     for p in problems:
         key = "".join(ch for ch in p if not ch.isdigit())[:90]

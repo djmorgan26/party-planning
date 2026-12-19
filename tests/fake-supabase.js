@@ -2,9 +2,16 @@
 // failNext = true makes the next write return an error, to test rollback.
 function makeFake(seed) {
   const db = JSON.parse(JSON.stringify(seed));
+  for (const t of ["events", "helpers", "items", "guests", "menu_items", "activities", "expenses", "inspiration", "designs", "activity", "pin_loves"]) db[t] = db[t] || [];
   let n = 1;
   const id = () => "id" + (n++);
   const ctl = { failNext: false, writes: 0, navigatedTo: null };
+  // Mirrors the live database's check constraints, so the tests catch rows it would refuse.
+  const CHECKS = {
+    designs: r => typeof r.title === "string" && r.title.length >= 1 && [...r.title].length <= 80 &&
+      typeof r.url === "string" && r.url.length <= 500 && /^https:\/\/www\.canva\.com\/design\/[A-Za-z0-9_-]+\/[A-Za-z0-9_-]+\/view\?embed$/.test(r.url)
+  };
+  const refused = { data: null, error: { message: "violates check constraint" } };
   const fail = () => { if (ctl.failNext) { ctl.failNext = false; return { data: null, error: { message: "injected failure" } }; } return null; };
   function from(t) {
     if (!db[t]) db[t] = [];
@@ -20,10 +27,12 @@ function makeFake(seed) {
       ctl.writes++;
       if (q.op === "insert") {
         const row = { id: id(), created_at: new Date(Date.now() + n).toISOString(), ...q.payload };
+        if (CHECKS[t] && !CHECKS[t](row)) { ctl.writes--; return refused; }
         db[t].push(row);
         return { data: JSON.parse(JSON.stringify(row)), error: null };
       }
       const hit = db[t].filter(r => q.filters.every(([c, v]) => r[c] === v));
+      if (q.op === "update" && CHECKS[t] && hit.some(r => !CHECKS[t]({ ...r, ...q.payload }))) { ctl.writes--; return refused; }
       if (q.op === "update") hit.forEach(r => Object.assign(r, q.payload));
       if (q.op === "delete") db[t] = db[t].filter(r => !hit.includes(r));
       return { data: null, error: null };

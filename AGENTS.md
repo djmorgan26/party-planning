@@ -19,19 +19,20 @@ Guidance for coding agents working on Party Planner. Read `README.md` first for 
 | `app.js` | The whole app, in sections marked `/* ---------- Name ---------- */`: access key, state, dates, icons, shell, item cells, views, venue, activities, sheets, data writes, sheet builders, events (click/change handlers), keeping in sync, Pinterest, start. |
 | `app.css` | All styles. Design tokens are in `:root`. |
 | `supabase/schema.sql` | Snapshot of tables, constraints, functions and RLS policies. Reference only; refresh it after any migration. |
-| `supabase/functions/places/index.ts` | Edge Function: `?q=` venue search, `?map=` static map PNG, `?expand=` pin.it links, `?board=` public Pinterest board pins. Deployed with `verify_jwt` off. |
-| `tests/run.js`, `tests/fake-supabase.js` | Random user sessions (fast-check + jsdom) against an in-memory fake of the Supabase client. |
+| `supabase/functions/places/index.ts` | Edge Function: `?q=` venue search, `?map=` static map PNG, `?expand=` pin.it links, `?board=` public Pinterest board pins, `?canva=` canva.link short links. Deployed with `verify_jwt` off. |
+| `tests/run.js`, `tests/fake-supabase.js` | Random user sessions (fast-check + jsdom) against an in-memory fake of the Supabase client. The fake mirrors the database's check constraints in `CHECKS`; add new ones there. |
 | `tests/layout.py` | Random screen sizes and pages in real Chrome (Hypothesis + Playwright). |
 
 ## How the code works
 
-- **State:** `S` holds the loaded party (`S.event`) and its rows: `helpers`, `items`, `guests`, `menu`, `acts`, `exp`, `insp`, `log`, `loves`. `TABLES` maps those keys to table names. `loadAll()` fetches everything; `refresh()` reloads every 30 seconds and when the tab becomes visible, but never while a sheet or input is open.
+- **State:** `S` holds the loaded party (`S.event`) and its rows: `helpers`, `items`, `guests`, `menu`, `acts`, `exp`, `insp`, `designs`, `log`, `loves`. `TABLES` maps those keys to table names. `loadAll()` fetches everything; `refresh()` reloads every 30 seconds and when the tab becomes visible, but never while a sheet or input is open.
 - **Rendering:** `render()` rebuilds the current view from `S` as an HTML string. Views are functions in `VIEWS` (`home`, `checklist`, `guests`, `more`, `menu`, `activities`, `ideas`, `budget`), routed by the URL hash. Use `page(title, body, { left, right })`, `group(header, cells, footer)` and `emptyCell(title, hint)` for layout.
 - **Escaping:** every piece of user text goes through `esc()` before it goes into HTML. No exceptions; the tests inject HTML and fail if it renders.
 - **Actions:** one delegated click handler switches on `data-act` (with `data-id` / `data-v`). Add a `case` there instead of attaching listeners to elements. Form `change` events are handled in the same section.
 - **Sheets:** `openSheet(title, body, { onDone, del })` opens the iOS-style bottom sheet. Build fields with `box()`, `fld()`, `sel()` and `area()`. `onDone(formData)` returns `true` to close or `false` to stay open (after a `toast()` explaining why).
 - **Writes:** use `insert(key, row)`, `update(key, id, patch)`, `remove(key, id)` and `updateEvent(patch)`. They update `S` optimistically, roll back and toast on failure.
 - **Activity log:** every change a person makes must call `log("…")` with a short past-tense phrase ("added Napkins", "set the dress code to Cocktail"). The tests check that each saved change appears in Recent activity.
+- **Canva designs:** saved only as `https://www.canva.com/design/<ID>/<token>/view?embed` (a check constraint enforces it) and shown in iframes. `render()` keeps the designs section in place when it hasn't changed, so frames don't reload and lose their page; keep that in mind if you change the Ideas layout.
 - **Who's using it:** the person's name is kept per party in local storage as `pp-me:<event_id>`. The list of parties this browser knows is `pp-parties`. Read and write local storage only through the `store` wrapper, which survives private browsing.
 - **Access:** the client sends the share key or code as the `x-event-key` header. RLS uses `private.event_matches(share_key, code)` on `events` and `private.can_access_event(event_id)` everywhere else. New parties are made with the `create_event` RPC (security definer), and claims with `claim_item`.
 

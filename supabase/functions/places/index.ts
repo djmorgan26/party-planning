@@ -3,6 +3,7 @@
 //   GET ?map=lat,lng            -> PNG map with a pin  (Geoapify static map, cached for a week)
 //   GET ?expand=https://pin.it/… -> { url }            Pinterest short link expanded to the full board link
 //   GET ?board=https://www.pinterest.com/user/board/ -> { board, pins }  public board pins for the in-app feed
+//   GET ?canva=https://canva.link/… -> { url }     Canva short link expanded to the design link
 // The Geoapify key lives in the GEOAPIFY_KEY secret, so it never reaches the browser.
 const UA = "PartyPlanner/1.0 (https://ashleighs-parties.vercel.app)";
 const cors = {
@@ -119,6 +120,32 @@ async function expandPin(raw: string): Promise<Response> {
   return json({ url: url.toString() });
 }
 
+// Follow canva.link redirects (only to Canva hosts) and return the design link.
+async function expandCanva(raw: string): Promise<Response> {
+  let url: URL;
+  try { url = new URL(raw); } catch { return json({ error: "bad link" }, 400); }
+  const canva = (h: string) => h === "canva.link" || h === "canva.com" || h.endsWith(".canva.com");
+  if (!canva(url.hostname)) return json({ error: "not a Canva link" }, 400);
+  const design = (u: URL) => u.pathname.match(/^\/design\/([A-Za-z0-9_-]+)\/([A-Za-z0-9_-]+)\/(view|watch|edit)\/?$/);
+  for (let hop = 0; hop < 6 && !design(url); hop++) {
+    const r = await fetch(url, { redirect: "manual", headers: { "User-Agent": UA } });
+    const loc = r.headers.get("location");
+    if (!loc) {
+      const html = await r.text();
+      const m = html.match(/https:\/\/www\.canva\.com\/design\/[A-Za-z0-9_-]+\/[A-Za-z0-9_-]+\/(?:view|watch)/);
+      if (m) url = new URL(m[0]);
+      break;
+    }
+    const next = new URL(loc, url);
+    if (!canva(next.hostname)) break;
+    url = next;
+  }
+  const m = design(url);
+  if (!m) return json({ error: "not a Canva design link" }, 422);
+  // the app turns view and watch links into embeds, and explains why an edit link can't be used
+  return json({ url: `https://www.canva.com/design/${m[1]}/${m[2]}/${m[3]}` });
+}
+
 // Public board pins, from the same feed Pinterest's own board widget uses. Cached for 30 minutes.
 async function boardPins(raw: string): Promise<Response> {
   let u: URL;
@@ -159,6 +186,8 @@ Deno.serve(async (req) => {
   if (expand) return expandPin(expand);
   const board = url.searchParams.get("board");
   if (board) return boardPins(board);
+  const canva = url.searchParams.get("canva");
+  if (canva) return expandCanva(canva);
   const q = (url.searchParams.get("q") || "").trim().slice(0, 120);
   const lat = url.searchParams.get("lat"), lon = url.searchParams.get("lon");
   if (q.length < 3) return json({ places: [] });

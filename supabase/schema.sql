@@ -9,6 +9,8 @@ create table public.activities (id uuid not null default gen_random_uuid(), even
 
 create table public.activity (id uuid not null default gen_random_uuid(), event_id uuid not null, actor text, text text not null, created_at timestamp with time zone not null default now());
 
+create table public.designs (id uuid not null default gen_random_uuid(), event_id uuid not null, title text not null, url text not null, sort integer not null default 0, created_at timestamp with time zone not null default now());
+
 create table public.events (id uuid not null default gen_random_uuid(), share_key text not null default replace(replace(rtrim(encode(gen_random_bytes(18), 'base64'::text), '='::text), '+'::text, '-'::text), '/'::text, '_'::text), name text not null, kind text not null default 'Party'::text, honoree text, event_date date, start_time time without time zone, venue text, budget_cents integer, notes text, created_at timestamp with time zone not null default now(), code text not null default private.new_code(), venue_address text, venue_lat double precision, venue_lng double precision, theme text, dress_code text);
 
 create table public.expenses (id uuid not null default gen_random_uuid(), event_id uuid not null, item text not null, person text, cost_cents integer not null, created_at timestamp with time zone not null default now());
@@ -60,6 +62,10 @@ create table public.pin_loves (id uuid not null default gen_random_uuid(), event
 -- FOREIGN KEY (event_id) REFERENCES events(id) ON DELETE CASCADE  -- pin_loves pin_loves_event_id_fkey
 -- CHECK ((char_length(theme) <= 120))  -- events events_theme_len
 -- CHECK ((char_length(dress_code) <= 120))  -- events events_dress_len
+-- PRIMARY KEY (id)  -- designs designs_pkey
+-- FOREIGN KEY (event_id) REFERENCES events(id) ON DELETE CASCADE  -- designs designs_event_id_fkey
+-- CHECK (((char_length(title) >= 1) AND (char_length(title) <= 80)))  -- designs designs_title_check
+-- CHECK (((char_length(url) <= 500) AND (url ~ '^https://www\.canva\.com/design/[A-Za-z0-9_-]+/[A-Za-z0-9_-]+/view\?embed$'::text)))  -- designs designs_url_check
 
 -- Indexes
 CREATE UNIQUE INDEX events_code_key ON public.events USING btree (code);
@@ -73,6 +79,7 @@ CREATE INDEX activities_event_id_idx ON public.activities USING btree (event_id)
 CREATE INDEX activity_event_id_created_at_idx ON public.activity USING btree (event_id, created_at DESC);
 CREATE UNIQUE INDEX pin_loves_event_id_pin_id_who_key ON public.pin_loves USING btree (event_id, pin_id, who);
 CREATE INDEX pin_loves_event_id_idx ON public.pin_loves USING btree (event_id);
+CREATE INDEX designs_event_id_idx ON public.designs USING btree (event_id);
 CREATE INDEX items_event_id_idx ON public.items USING btree (event_id);
 
 -- Functions
@@ -174,6 +181,8 @@ begin
       select e.id, title, description, timing, needs_helper, sort, tags from public.activities where event_id = src;
     insert into public.menu_items(event_id, section, name, qty, servings, notes, sort)
       select e.id, section, name, qty, servings, notes, sort from public.menu_items where event_id = src;
+    insert into public.designs(event_id, title, url, sort)
+      select e.id, title, url, sort from public.designs where event_id = src;
   elsif coalesce(trim(p_creator), '') <> '' then
     insert into public.helpers(event_id, name, is_owner, sort) values (e.id, trim(p_creator), true, 0);
   end if;
@@ -194,3 +203,4 @@ create policy "event members add" on public.activity for INSERT to anon,authenti
 create policy "event members read" on public.activity for SELECT to anon,authenticated using (private.can_access_event(event_id));
 create policy "event members" on public.pin_loves for ALL to anon,authenticated using (private.can_access_event(event_id)) with check (private.can_access_event(event_id));
 create policy "event members" on public.items for ALL to anon,authenticated using (private.can_access_event(event_id)) with check (private.can_access_event(event_id));
+create policy "event members" on public.designs for ALL to anon,authenticated using (private.can_access_event(event_id)) with check (private.can_access_event(event_id));
