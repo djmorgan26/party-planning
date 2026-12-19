@@ -47,7 +47,9 @@ def seed(long):
         "expenses": [{"id": "x0", "event_id": "e1", "item": L("Balloons"), "person": "Jen", "cost_cents": 4599, "created_at": "2026-12-18T10:00:00Z"}] if long else [],
         "inspiration": [{"id": "p0", "event_id": "e1", "url": "https://www.pinterest.com/ash/baby-shower/", "caption": L("Vision Board"), "sort": 0}], "pin_loves": [{"id": "lv0", "event_id": "e1", "pin_id": "pin1", "who": "Jen"}],
         "designs": [{"id": f"d{i}", "event_id": "e1", "title": L(t), "url": f"https://www.canva.com/design/DAG{i}abcdef/tok{i}/view?embed", "sort": i, "created_at": "2026-12-18T10:00:00Z"}
-                    for i, t in enumerate(["Invitation", "Welcome sign", "Menu card"])], "activity": [{"id": "l0", "event_id": "e1", "actor": L("Jen"), "text": L("claimed Wine chiller"), "created_at": "2026-12-18T10:00:00Z"}],
+                    for i, t in enumerate(["Invitation", "Welcome sign", "Menu card"])],
+        "photos": [{"id": f"ph{i}", "event_id": "e1", "caption": L(c) if c else None, "added_by": L("Ashleigh"), "thumb": PHOTO, "full": PHOTO, "created_at": f"2026-12-1{i}T10:00:00Z"}
+                   for i, c in enumerate(["Balloon arch", None, "Flower cart"])], "activity": [{"id": "l0", "event_id": "e1", "actor": L("Jen"), "text": L("claimed Wine chiller"), "created_at": "2026-12-18T10:00:00Z"}],
     }
 
 CHECK = r"""
@@ -98,10 +100,12 @@ SHEETS = {"pinviewer": "[data-act=pin]", "none": None, "item": "[data-act=item]"
           "newparty": "[data-act=newparty]", "venue": "[data-act=venue]", "who": "[data-act=whoami]", "expense": "[data-act=addexp]",
           "designs": None, "designview": "[data-act=opendesign]", "designfail": None, "adddesign": "[data-act=adddesign]", "editdesign": "[data-act=design]",
           "designhelp": "[data-act=designhelp]", "calendar": "[data-act=addcal]", "maps": "[data-act=maps]", "addidea": "[data-act=addidea]", "nodesigns": None,
-          "guestlink": "[data-act=guestlink]", "style": "[data-act=style]", "styled": None, "newstart": None, "newbasics": None, "newtheme": None, "newlook": None, "newchecklist": None, "newname": None, "claimpick": None, "guestfind": None, "guestresults": None, "guestanswer": None, "guestdone": None, "guestcal": None}
+          "guestlink": "[data-act=guestlink]", "style": "[data-act=style]", "styled": None, "newstart": None, "newbasics": None, "newtheme": None, "newlook": None, "newchecklist": None, "newname": None, "claimpick": None, "guestfind": None, "guestresults": None, "guestanswer": None, "guestdone": None, "guestcal": None,
+          "photoviewer": "[data-act=photo]", "photoedit": "[data-act=photo]", "nophotos": None, "addphotos": "[data-act=addidea]"}
 NEW_CASES = ("newstart", "newbasics", "newtheme", "newlook", "newchecklist", "newname")
 GUEST_CASES = ("guestfind", "guestresults", "guestanswer", "guestdone", "guestcal")
-DESIGN_CASES = ("designs", "designview", "designfail", "adddesign", "editdesign", "designhelp", "addidea", "nodesigns")
+PHOTO_CASES = ("photoviewer", "photoedit", "nophotos", "addphotos")
+DESIGN_CASES = PHOTO_CASES + ("designs", "designview", "designfail", "adddesign", "editdesign", "designhelp", "addidea", "nodesigns")
 
 @settings(max_examples=int(sys.argv[1]) if len(sys.argv) > 1 else 120, deadline=None, suppress_health_check=list(HealthCheck), phases=[Phase.generate])
 @given(width=st.integers(320, 1440), view=st.sampled_from(VIEWS), sheet=st.sampled_from(list(SHEETS)), long=st.booleans(), named=st.booleans())
@@ -117,6 +121,7 @@ def test_layout(width, view, sheet, long, named):
     page.route("**/*", router)
     data = seed(long)
     if sheet == "nodesigns": data["designs"] = []
+    if sheet == "nophotos": data["photos"] = []
     if sheet in ("styled", "guestdone"):  # a party with its own colors, serif headings and a header photo
         data["events"][0]["look"] = {"preset": None, "accent": "#2E8B8B", "bg": "#EEF6F6", "font": "serif", "photo": "2026-12-19T10:00:00Z"}
         data["look_photos"] = [{"event_id": "e1", "photo": PHOTO}]
@@ -185,6 +190,10 @@ def test_layout(width, view, sheet, long, named):
             page.evaluate("location.hash='home'"); page.wait_for_timeout(80)
         page.evaluate(f"document.querySelector('{target}')?.click()")
         page.wait_for_timeout(120)
+    if sheet == "photoedit":
+        page.evaluate("document.querySelector('#viewer [data-act=photoedit]')?.click()"); page.wait_for_timeout(120)
+    if sheet == "nophotos":
+        page.evaluate("location.hash='ideas'"); page.wait_for_timeout(250)
     if sheet == "claimpick":
         page.evaluate("location.hash='claim'"); page.wait_for_timeout(80)
         page.evaluate("document.querySelectorAll('[data-act=pick]').forEach((b, i) => i < 2 && b.click())"); page.wait_for_timeout(80)

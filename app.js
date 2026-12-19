@@ -48,33 +48,34 @@ if (window.supabase) {
 }
 
 /* ---------- State ---------- */
-const S = { event: null, helpers: [], items: [], guests: [], menu: [], acts: [], exp: [], insp: [], designs: [], log: [], loves: [] };
+const S = { event: null, helpers: [], items: [], guests: [], menu: [], acts: [], exp: [], insp: [], designs: [], photos: [], log: [], loves: [] };
 const ui = { list: "do", who: "all", gseg: "all", gq: "", pins: "all", pick: new Set(), claimFor: "" };
 let me = null;
 
-const TABLES = { helpers: "helpers", items: "items", guests: "guests", menu: "menu_items", acts: "activities", exp: "expenses", insp: "inspiration", designs: "designs", loves: "pin_loves" };
+const TABLES = { helpers: "helpers", items: "items", guests: "guests", menu: "menu_items", acts: "activities", exp: "expenses", insp: "inspiration", designs: "designs", loves: "pin_loves", photos: "photos" };
 
 async function loadAll() {
   const q = (t, order = "sort") => db.from(t).select("*").order(order, { ascending: true });
-  const [ev, h, it, g, m, a, x, i, l, pl, dz] = await Promise.all([
+  const [ev, h, it, g, m, a, x, i, l, pl, dz, ph] = await Promise.all([
     db.from("events").select("*").limit(1).maybeSingle(),
     q("helpers"), q("items"), q("guests"), q("menu_items"), q("activities"),
     q("expenses", "created_at"), q("inspiration"),
     db.from("activity").select("*").order("created_at", { ascending: false }).limit(20),
-    db.from("pin_loves").select("*"), q("designs")
+    db.from("pin_loves").select("*"), q("designs"),
+    db.from("photos").select("id,caption,added_by,created_at").order("created_at", { ascending: true })  // pictures are fetched apart, see loadThumbs()
   ]);
-  const err = [ev, h, it, g, m, a, x, i, l, dz].find(r => r.error);
+  const err = [ev, h, it, g, m, a, x, i, l, dz, ph].find(r => r.error);
   if (err) throw err.error;
   if (!ev.data) throw new Error("not-found");
   S.event = ev.data; S.helpers = h.data; S.items = it.data; S.guests = g.data;
-  S.menu = m.data; S.acts = a.data; S.exp = x.data; S.insp = i.data; S.log = l.data; S.loves = pl.error ? [] : pl.data; S.designs = dz.data;
+  S.menu = m.data; S.acts = a.data; S.exp = x.data; S.insp = i.data; S.log = l.data; S.loves = pl.error ? [] : pl.data; S.designs = dz.data; S.photos = ph.data;
   me = store.get("pp-me:" + S.event.id);
   const carried = store.get("pp-me-next");
   if (!me && carried) { me = carried; store.set("pp-me:" + S.event.id, me); }
   store.set("pp-me-next", null);
   rememberParty(S.event);
   document.title = S.event.name;
-  await loadPhoto();
+  await Promise.all([loadPhoto(), loadThumbs()]);
   applyLook(S.event.look);
 }
 
@@ -562,7 +563,7 @@ function feedPins() {
 const lovesOf = id => S.loves.filter(l => l.pin_id === id);
 const heart = filled => `<svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path d="M12 20.5s-7.5-4.6-9.3-9.2C1.4 7.8 3.6 4.5 7 4.5c2 0 3.5 1.1 5 3 1.5-1.9 3-3 5-3 3.4 0 5.6 3.3 4.3 6.8-1.8 4.6-9.3 9.2-9.3 9.2z" fill="${filled ? "currentColor" : "none"}" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/></svg>`;
 function ideas() {
-  if (!S.insp.length) return page("Ideas", `<p class="lede">Your Canva designs and Pinterest boards, right here in the app.</p>` + designsSection() + pinHelp(false), { left: back, right: addBtn("addidea") });
+  if (!S.insp.length) return page("Ideas", `<p class="lede">Your Canva designs, photos and Pinterest boards, right here in the app.</p>` + designsSection() + photosSection() + pinHelp(false), { left: back, right: addBtn("addidea") });
   S.insp.forEach(x => { if (isBoard(x.url)) loadBoard(x.url); });
   const pins = feedPins();
   const loading = S.insp.some(x => isBoard(x.url) && (!boards[x.url] || boards[x.url].status === "loading"));
@@ -574,7 +575,7 @@ function ideas() {
     return `<div class="boardhead">${b.avatar ? `<img src="${esc(b.avatar)}" alt="" width="36" height="36">` : ""}<div class="main"><b>${esc(x.caption || b.name)}</b><span>${esc(b.owner || "")}${b.owner ? ", " : ""}${b.count} pins</span></div><a class="navbtn" href="${esc(b.url)}" target="_blank" rel="noopener">Pinterest</a><button class="navbtn" data-act="insp" data-id="${x.id}" aria-label="Edit ${esc(x.caption || b.name)}">Edit</button></div>`;
   }).join("");
   return page("Ideas", `
-    ${designsSection()}<h2 class="sechead">Pinterest</h2>
+    ${designsSection()}${photosSection()}<h2 class="sechead">Pinterest</h2>
     ${heads}
     <div class="chips" role="group" aria-label="Show">${chips.map(c => `<button data-act="pinfilter" data-v="${esc(c[0])}" aria-pressed="${ui.pins === c[0]}">${esc(c[1])}</button>`).join("")}</div>
     ${pins.length ? `<div class="masonry">${pins.map((p, i) => {
@@ -588,19 +589,25 @@ function ideas() {
     ${pinHelp(true)}`, { left: back, right: addBtn("addidea") });
 }
 
-/* Full-screen pin viewer with swipe */
+/* Full-screen viewer with swipe, for Pinterest pins and for the party's own photos */
 let viewer = null;
+function viewerEl(kind, label) {
+  if (!viewer) {
+    viewer = document.createElement("div"); viewer.id = "viewer"; viewer.setAttribute("role", "dialog"); viewer.setAttribute("aria-modal", "true");
+    document.body.appendChild(viewer);
+    let x0 = null;
+    viewer.addEventListener("touchstart", e => { x0 = e.touches[0].clientX; }, { passive: true });
+    viewer.addEventListener("touchend", e => { if (x0 == null) return; const dx = e.changedTouches[0].clientX - x0; x0 = null; if (Math.abs(dx) > 50) viewerStep(dx < 0 ? 1 : -1); });
+  }
+  viewer.dataset.kind = kind; viewer.setAttribute("aria-label", label);
+  return viewer;
+}
+const viewerStep = d => (viewer.dataset.kind === "photo" ? openPhoto : openPin)(Number(viewer.dataset.i) + d);
 function openPin(i) {
   const pins = feedPins(); if (!pins.length) return;
   i = (i + pins.length) % pins.length;
   const p = pins[i], lv = lovesOf(p.id), mine = me && lv.some(l => l.who === me);
-  if (!viewer) {
-    viewer = document.createElement("div"); viewer.id = "viewer"; viewer.setAttribute("role", "dialog"); viewer.setAttribute("aria-modal", "true"); viewer.setAttribute("aria-label", "Pin");
-    document.body.appendChild(viewer);
-    let x0 = null;
-    viewer.addEventListener("touchstart", e => { x0 = e.touches[0].clientX; }, { passive: true });
-    viewer.addEventListener("touchend", e => { if (x0 == null) return; const dx = e.changedTouches[0].clientX - x0; x0 = null; if (Math.abs(dx) > 50) openPin(Number(viewer.dataset.i) + (dx < 0 ? 1 : -1)); });
-  }
+  viewerEl("pin", "Pin");
   viewer.dataset.i = i;
   viewer.innerHTML = `<div class="vtop"><button class="vbtn" data-act="closepin" aria-label="Close">${svg('<path d="M6 6l12 12M18 6 6 18"/>', 2.4)}</button><span>${i + 1} of ${pins.length}</span><a class="vbtn" href="${esc(p.url)}" target="_blank" rel="noopener" aria-label="Open on Pinterest">${svg(I.share, 2)}</a></div>
     <div class="vimg"><button class="vnav prev" data-act="pinnav" data-v="-1" aria-label="Previous pin">${svg('<path d="m15 5-7 7 7 7"/>', 2.6)}</button><img src="${esc(p.image)}" alt="${esc(p.text || "Pin from " + p.boardName)}" style="background:${esc(p.color || "#222")}"><button class="vnav next" data-act="pinnav" data-v="1" aria-label="Next pin">${svg(I.chev, 2.6)}</button></div>
@@ -625,7 +632,98 @@ async function toggleLove(pinId) {
     S.loves.push(data); refreshLoves(); log("loved a Pinterest idea");
   }
 }
-function refreshLoves() { if (route() === "ideas") render(); if (viewer && !viewer.hidden) openPin(Number(viewer.dataset.i)); }
+function refreshLoves() { if (route() === "ideas") render(); if (viewer && !viewer.hidden && viewer.dataset.kind === "pin") openPin(Number(viewer.dataset.i)); }
+
+/* ---------- Photos: pictures people add straight to Ideas ---------- */
+// Saved as small JPEGs in the photos table, like the header photo, so they follow the party's access rules.
+// The list loads without pictures. Each thumbnail is fetched once, and the full size only when someone opens it.
+const thumbs = {}, fulls = {};  // photo id -> data URL
+async function loadThumbs() {
+  const need = S.photos.filter(p => !(p.id in thumbs)).map(p => p.id);
+  if (!need.length) return;
+  const { data, error } = await db.from("photos").select("id,thumb").in("id", need);
+  if (!error) data.forEach(r => { thumbs[r.id] = PHOTO.test(r.thumb || "") ? r.thumb : ""; });
+}
+const PHOTO_MAX = 20;  // photos added in one go
+function shrinkPhoto(file) {
+  return withImage(file, img => ({
+    full: jpegUnder(img, [[1600, .8], [1280, .74], [1000, .68], [800, .6]], 450000),
+    thumb: jpegUnder(img, [[480, .72], [360, .64], [240, .58]], 60000)
+  }));
+}
+async function addPhotos(files) {
+  files = [...(files || [])].filter(f => /^image\//.test(f.type || ""));
+  if (!files.length) { toast("Choose a photo"); return; }
+  if (files.length > PHOTO_MAX) { toast(`Add up to ${PHOTO_MAX} photos at a time`); files = files.slice(0, PHOTO_MAX); }
+  toast(files.length > 1 ? `Adding ${files.length} photos…` : "Adding your photo…");
+  let added = 0, unreadable = 0, failed = 0;
+  for (const f of files) {
+    let got = null;
+    try { got = await shrinkPhoto(f); } catch {}
+    if (!got || !got.full || !got.thumb) { unreadable++; continue; }
+    const { data, error } = await db.from("photos").insert({ event_id: S.event.id, added_by: me ? me.slice(0, 60) : null, thumb: got.thumb, full: got.full }).select("id,caption,added_by,created_at").single();
+    if (error || !data) { failed++; continue; }
+    thumbs[data.id] = got.thumb; fulls[data.id] = got.full; S.photos.push(data); added++;
+    if (route() === "ideas") render();
+  }
+  if (added) log(added === 1 ? "added a photo" : `added ${added} photos`);
+  if (failed) toast(FAIL);
+  else if (unreadable) toast(unreadable === files.length ? "Couldn't read that photo. Try another one." : `Added ${added}. ${unreadable} couldn't be read.`);
+  else toast(added === 1 ? "Photo added" : `${added} photos added`);
+}
+const photoPick = (cls, label) => `<label class="${cls}">${label}<input type="file" class="photopick" accept="image/*" multiple hidden></label>`;
+function photosSection() {
+  if (!S.photos.length) return `<section class="pinhelp" id="photos">
+    <div class="pinhead"><span class="pinlogo plogo" aria-hidden="true">${svg(I.photo, 2)}</span><div><h2>Add your own photos</h2><p>Screenshots, ideas you've saved or pictures of the real thing. Everyone helping with the party can see them.</p></div></div>
+    ${photoPick("btn", "Add photos")}</section>`;
+  return `<section class="photos" id="photos"><h2 class="sechead">Photos</h2><div class="masonry">${S.photos.map((p, i) =>
+    `<div class="pin"><button class="pinimg" data-act="photo" data-v="${i}" aria-label="Open photo ${i + 1}${p.caption ? ": " + esc(p.caption.slice(0, 60)) : ""}">${thumbs[p.id] ? `<img src="${thumbs[p.id]}" alt="" loading="lazy">` : `<span class="pskel"></span>`}</button>${p.caption ? `<span class="pcap">${esc(p.caption)}</span>` : ""}</div>`).join("")}</div>
+    ${photoPick("btn plain padd", "Add photos")}</section>`;
+}
+async function openPhoto(i) {
+  const list = S.photos; if (!list.length) return;
+  i = (i + list.length) % list.length;
+  const p = list[i];
+  viewerEl("photo", "Photo");
+  viewer.dataset.i = i;
+  const src = fulls[p.id] || thumbs[p.id] || "";
+  viewer.innerHTML = `<div class="vtop"><button class="vbtn" data-act="closepin" aria-label="Close">${svg('<path d="M6 6l12 12M18 6 6 18"/>', 2.4)}</button><span>${i + 1} of ${list.length}</span><button class="vbtn vtext" data-act="photoedit" data-id="${p.id}">Edit</button></div>
+    <div class="vimg">${list.length > 1 ? `<button class="vnav prev" data-act="pinnav" data-v="-1" aria-label="Previous photo">${svg('<path d="m15 5-7 7 7 7"/>', 2.6)}</button>` : ""}${src ? `<img src="${src}" alt="${esc(p.caption || "Photo")}">` : ""}${list.length > 1 ? `<button class="vnav next" data-act="pinnav" data-v="1" aria-label="Next photo">${svg(I.chev, 2.6)}</button>` : ""}</div>
+    <div class="vbar"><div class="vmeta"><b>${esc(p.caption || "Photo")}</b>${p.added_by ? `<span>Added by ${esc(p.added_by)}</span>` : ""}</div></div>`;
+  viewer.hidden = false; document.body.style.overflow = "hidden";
+  if (!fulls[p.id]) {
+    const { data } = await db.from("photos").select("id,full").eq("id", p.id).maybeSingle();
+    if (data && PHOTO.test(data.full || "")) {
+      fulls[p.id] = data.full;
+      const img = viewer.querySelector(".vimg img");
+      if (!viewer.hidden && viewer.dataset.kind === "photo" && Number(viewer.dataset.i) === i && img) img.src = data.full;
+    }
+  }
+}
+function photoSheet(p) {
+  if (!p) return;
+  closePin();
+  openSheet("Photo",
+    `<section class="group"><div class="cells"><div class="cell photorow">${thumbs[p.id] ? `<img src="${thumbs[p.id]}" alt="">` : ""}<span class="main"><span class="t">${p.added_by ? `Added by ${esc(p.added_by)}` : "Photo"}</span></span></div>${fld("Caption", "caption", p.caption, 'maxlength="200" placeholder="Optional" autocomplete="off"')}</div></section>`, {
+      onDone: async fd => {
+        const caption = String(fd.get("caption") || "").trim().slice(0, 200) || null;
+        if (caption === (p.caption || null)) return true;
+        const ok = await update("photos", p.id, { caption });
+        if (ok) log(caption ? `captioned a photo “${caption}”` : "removed a photo's caption");
+        return ok;
+      },
+      del: { label: "Remove photo", run: () => removePhoto(p.id) }
+    });
+}
+async function removePhoto(id) {
+  const idx = S.photos.findIndex(r => r.id === id); if (idx < 0) return false;
+  const [row] = S.photos.splice(idx, 1); render();
+  const { error } = await db.from("photos").delete().eq("id", id);
+  if (error) { S.photos.splice(idx, 0, row); render(); toast("Couldn't delete. Try again."); return false; }
+  delete thumbs[id]; delete fulls[id];
+  log(row.caption ? `removed the photo ${row.caption}` : "removed a photo");
+  return true;
+}
 
 /* ---------- Canva designs: public embeds shown view-only ---------- */
 // Stored as https://www.canva.com/design/<ID>/<token>/view?embed (the database refuses anything else).
@@ -826,17 +924,25 @@ function photoColors(ctx, w, h) {
   const hex = out.map(rgbHex), vivid = c => { const [r, g, b] = hexRgb(c), mx = Math.max(r, g, b); return mx ? (mx - Math.min(r, g, b)) / mx : 0; };
   return hex.sort((a, b) => (vivid(b) > .25) - (vivid(a) > .25));  // colorful ones first, keeping popularity order within each
 }
-async function readPhoto(file) {
+// Open a picked image file, hand it to fn, then let the file go.
+async function withImage(file, fn) {
   const url = URL.createObjectURL(file);
   try {
     const img = await new Promise((ok, no) => { const i = new Image(); i.onload = () => ok(i); i.onerror = no; i.src = url; });
-    const draw = (w, q) => { const c = document.createElement("canvas"); c.width = w; c.height = Math.max(1, Math.round(img.naturalHeight * w / img.naturalWidth)); const x = c.getContext("2d"); x.drawImage(img, 0, 0, c.width, c.height); return [c, x, q]; };
-    const [sc, sx] = draw(64);
-    const colors = photoColors(sx, sc.width, sc.height);
-    let src = "";
-    for (const [w, q] of [[1000, .74], [800, .68], [600, .6], [420, .55]]) { const [c] = draw(Math.min(w, img.naturalWidth)); src = c.toDataURL("image/jpeg", q); if (src.length <= 280000) break; }
-    return { src: PHOTO.test(src) && src.length <= 280000 ? src : null, colors };
+    return fn(img);
   } finally { URL.revokeObjectURL(url); }
+}
+const drawAt = (img, w) => { const c = document.createElement("canvas"); c.width = Math.max(1, Math.min(w, img.naturalWidth)); c.height = Math.max(1, Math.round(img.naturalHeight * c.width / img.naturalWidth)); const x = c.getContext("2d"); x.drawImage(img, 0, 0, c.width, c.height); return [c, x]; };
+// The first [width, quality] step whose JPEG fits in max characters, or null.
+function jpegUnder(img, steps, max) {
+  for (const [w, q] of steps) { const src = drawAt(img, w)[0].toDataURL("image/jpeg", q); if (src.length <= max && PHOTO.test(src)) return src; }
+  return null;
+}
+function readPhoto(file) {
+  return withImage(file, img => {
+    const [sc, sx] = drawAt(img, 64);
+    return { src: jpegUnder(img, [[1000, .74], [800, .68], [600, .6], [420, .55]], 280000), colors: photoColors(sx, sc.width, sc.height) };
+  });
 }
 
 let styleDraft = null;
@@ -1218,6 +1324,7 @@ function designHelpSheet() {
 function addIdeaSheet() {
   openSheet("Add to Ideas",
     `<section class="group"><ul class="cells">
+      <li>${photoPick("cell tap", `<span class="main"><span class="t">Photos</span><span class="s"><span>From your phone or computer. Pick as many as you like</span></span></span>${chev}`)}</li>
       <li><button type="button" class="cell tap" data-act="adddesign"><span class="main"><span class="t">A Canva design</span><span class="s"><span>An invitation, sign or menu, shown view only</span></span></span>${chev}</button></li>
       <li><button type="button" class="cell tap" data-act="addinsp"><span class="main"><span class="t">A Pinterest board</span><span class="s"><span>Its pins show here as a feed</span></span></span>${chev}</button></li>
     </ul></section>`, {});
@@ -1368,7 +1475,9 @@ document.addEventListener("click", async ev => {
     case "closedesign": closeDesign(); break;
     case "pinfilter": ui.pins = v; render(); break;
     case "pin": openPin(Number(v)); break;
-    case "pinnav": openPin(Number(viewer.dataset.i) + Number(v)); break;
+    case "photo": openPhoto(Number(v)); break;
+    case "photoedit": photoSheet(find("photos", id)); break;
+    case "pinnav": viewerStep(Number(v)); break;
     case "closepin": closePin(); break;
     case "love": toggleLove(v); break;
     case "pastepin": {
@@ -1427,6 +1536,7 @@ document.addEventListener("change", ev => {
   if (t.id === "f-when") setWhen();
   if (t.id === "f-due_date") updateWhenHint();
   if (t.id === "f-photo") { stylePhoto(t.files && t.files[0]); t.value = ""; }
+  if (t.classList && t.classList.contains("photopick")) { const files = [...(t.files || [])]; t.value = ""; if (!$("#sheet").hidden) closeSheet(); addPhotos(files); }
   if (t.id === "claimfor") { ui.claimFor = t.value; const b = $("#claimgo"); if (b) b.textContent = claimLabel(ui.pick.size, t.value); }
 });
 document.addEventListener("input", ev => {
@@ -1436,7 +1546,7 @@ document.addEventListener("input", ev => {
 });
 document.addEventListener("keydown", ev => {
   if (dview && !dview.hidden) { if (ev.key === "Escape") closeDesign(); return; }
-  if (viewer && !viewer.hidden) { if (ev.key === "Escape") closePin(); if (ev.key === "ArrowRight") openPin(Number(viewer.dataset.i) + 1); if (ev.key === "ArrowLeft") openPin(Number(viewer.dataset.i) - 1); return; }
+  if (viewer && !viewer.hidden) { if (ev.key === "Escape") closePin(); if (ev.key === "ArrowRight") viewerStep(1); if (ev.key === "ArrowLeft") viewerStep(-1); return; }
   if (ev.key === "Escape" && !$("#sheet").hidden) closeSheet();
 });
 addEventListener("hashchange", () => { if (guestCode || newFlow) return; closePin(); closeDesign(); render(); scrollTo(0, 0); });

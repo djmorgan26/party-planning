@@ -2,7 +2,7 @@
 // failNext = true makes the next write return an error, to test rollback.
 function makeFake(seed) {
   const db = JSON.parse(JSON.stringify(seed));
-  for (const t of ["events", "helpers", "items", "guests", "menu_items", "activities", "expenses", "inspiration", "designs", "activity", "pin_loves", "look_photos", "templates"]) db[t] = db[t] || [];
+  for (const t of ["events", "helpers", "items", "guests", "menu_items", "activities", "expenses", "inspiration", "designs", "activity", "pin_loves", "look_photos", "photos", "templates"]) db[t] = db[t] || [];
   let n = 1;
   const id = () => "id" + (n++);
   const ctl = { failNext: false, writes: 0, navigatedTo: null, tableCalls: 0, refused: [] };
@@ -29,10 +29,13 @@ function makeFake(seed) {
       typeof r.url === "string" && r.url.length <= 500 && /^https:\/\/www\.canva\.com\/design\/[A-Za-z0-9_-]+\/[A-Za-z0-9_-]+\/view\?embed$/.test(r.url),
     activity: r => typeof r.text === "string" && r.text.length >= 1 && r.text.length <= 200 && max(r, { actor: 120 }),
     pin_loves: r => typeof r.who === "string" && len(r.who) >= 1 && len(r.who) <= 60 && String(r.pin_id).length <= 40,
-    look_photos: r => typeof r.event_id === "string" && typeof r.photo === "string" && r.photo.length <= 300000 && /^data:image\/jpeg;base64,[A-Za-z0-9+/=]+$/.test(r.photo)
+    look_photos: r => typeof r.event_id === "string" && typeof r.photo === "string" && r.photo.length <= 300000 && /^data:image\/jpeg;base64,[A-Za-z0-9+/=]+$/.test(r.photo),
+    photos: r => typeof r.event_id === "string" && (r.caption == null || len(r.caption) <= 200) && (r.added_by == null || len(r.added_by) <= 60) &&
+      typeof r.thumb === "string" && r.thumb.length <= 64000 && /^data:image\/jpeg;base64,[A-Za-z0-9+/=]+$/.test(r.thumb) &&
+      typeof r.full === "string" && r.full.length <= 460000 && /^data:image\/jpeg;base64,[A-Za-z0-9+/=]+$/.test(r.full)
   };
   // Column defaults the live database fills in on insert
-  const DEFAULTS = { items: { done: false } };
+  const DEFAULTS = { items: { done: false }, photos: { caption: null, added_by: null } };
   const refusedRes = { data: null, error: { message: "violates check constraint" } };
   const refuse = (t, row) => { ctl.refused.push(`${t}: ${JSON.stringify(row).slice(0, 160)}`); return refusedRes; };
   const fail = () => { if (ctl.failNext) { ctl.failNext = false; return { data: null, error: { message: "injected failure" } }; } return null; };
@@ -42,7 +45,7 @@ function makeFake(seed) {
     const q = { t, filters: [], ord: null, lim: null, op: "select", payload: null, wantRow: false };
     const run = () => {
       if (q.op === "select") {
-        let rows = db[t].filter(r => q.filters.every(([c, v]) => r[c] === v));
+        let rows = db[t].filter(r => q.filters.every(([c, v, op]) => op === "in" ? v.includes(r[c]) : r[c] === v));
         if (q.ord) rows = [...rows].sort((a, b) => (a[q.ord.c] > b[q.ord.c] ? 1 : a[q.ord.c] < b[q.ord.c] ? -1 : 0) * (q.ord.asc ? 1 : -1));
         if (q.lim) rows = rows.slice(0, q.lim);
         return { data: JSON.parse(JSON.stringify(rows)), error: null };
@@ -61,7 +64,7 @@ function makeFake(seed) {
         db[t].push(row);
         return { data: JSON.parse(JSON.stringify(row)), error: null };
       }
-      const hit = db[t].filter(r => q.filters.every(([c, v]) => r[c] === v));
+      const hit = db[t].filter(r => q.filters.every(([c, v, op]) => op === "in" ? v.includes(r[c]) : r[c] === v));
       // (a row another device broke on purpose in the tests isn't the update's fault, so only new problems count)
       if (q.op === "update" && CHECKS[t] && hit.some(r => CHECKS[t](r) && !CHECKS[t]({ ...r, ...q.payload }))) { ctl.writes--; return refuse(t, q.payload); }
       if (q.op === "update") hit.forEach(r => Object.assign(r, q.payload));
@@ -73,6 +76,7 @@ function makeFake(seed) {
       order(c, o) { q.ord = { c, asc: !o || o.ascending !== false }; return q; },
       limit(k) { q.lim = k; return q; },
       eq(c, v) { q.filters.push([c, v]); return q; },
+      in(c, vs) { q.filters.push([c, vs, "in"]); return q; },
       insert(p) { q.op = "insert"; q.payload = p; return q; },
       upsert(p) { q.op = "upsert"; q.payload = p; return q; },
       update(p) { q.op = "update"; q.payload = p; return q; },

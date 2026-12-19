@@ -27,6 +27,7 @@ create table public.menu_items (id uuid not null default gen_random_uuid(), even
 
 create table public.pin_loves (id uuid not null default gen_random_uuid(), event_id uuid not null, pin_id text not null, who text not null, created_at timestamp with time zone not null default now());
 create table public.look_photos (event_id uuid not null, photo text not null, updated_at timestamp with time zone not null default now());
+create table public.photos (id uuid not null default gen_random_uuid(), event_id uuid not null, caption text, added_by text, thumb text not null, "full" text not null, created_at timestamp with time zone not null default now());
 create table public.templates (id uuid not null default gen_random_uuid(), slug text not null, kind text not null, name text not null, blurb text, sample_name text, dress_code text, look jsonb, items jsonb not null default '[]'::jsonb, activities jsonb not null default '[]'::jsonb, menu jsonb not null default '[]'::jsonb, sort integer not null default 0);  -- belongs to no party; changed only by migrations
 
 -- Constraints (pk, fk, checks)
@@ -74,6 +75,12 @@ create table public.templates (id uuid not null default gen_random_uuid(), slug 
 -- CHECK (((char_length(photo) <= 300000) AND (photo ~ '^data:image/jpeg;base64,[A-Za-z0-9+/=]+$'::text)))  -- look_photos look_photos_photo_check
 -- PRIMARY KEY (event_id)  -- look_photos look_photos_pkey
 -- FOREIGN KEY (event_id) REFERENCES events(id) ON DELETE CASCADE  -- look_photos look_photos_event_id_fkey
+-- PRIMARY KEY (id)  -- photos photos_pkey
+-- FOREIGN KEY (event_id) REFERENCES events(id) ON DELETE CASCADE  -- photos photos_event_id_fkey
+-- CHECK (((caption IS NULL) OR (char_length(caption) <= 200)))  -- photos photos_caption_check
+-- CHECK (((added_by IS NULL) OR (char_length(added_by) <= 60)))  -- photos photos_added_by_check
+-- CHECK (((char_length(thumb) <= 64000) AND (thumb ~ '^data:image/jpeg;base64,[A-Za-z0-9+/=]+$'::text)))  -- photos photos_thumb_check
+-- CHECK (((char_length("full") <= 460000) AND ("full" ~ '^data:image/jpeg;base64,[A-Za-z0-9+/=]+$'::text)))  -- photos photos_full_check
 -- CHECK (((jsonb_typeof(activities) = 'array'::text) AND (jsonb_array_length(activities) <= 30)))  -- templates templates_activities_check
 -- CHECK ((char_length(blurb) <= 160))  -- templates templates_blurb_check
 -- CHECK ((char_length(dress_code) <= 120))  -- templates templates_dress_code_check
@@ -86,6 +93,41 @@ create table public.templates (id uuid not null default gen_random_uuid(), slug 
 -- CHECK ((char_length(sample_name) <= 80))  -- templates templates_sample_name_check
 -- CHECK ((slug ~ '^[a-z0-9-]{1,40}$'::text))  -- templates templates_slug_check
 -- UNIQUE (slug)  -- templates templates_slug_key
+-- CHECK ((char_length(name) <= 120))  -- events events_name_len
+-- CHECK ((char_length(kind) <= 60))  -- events events_kind_len
+-- CHECK ((char_length(honoree) <= 120))  -- events events_honoree_len
+-- CHECK ((char_length(venue) <= 200))  -- events events_venue_len
+-- CHECK ((char_length(venue_address) <= 300))  -- events events_venue_address_len
+-- CHECK ((char_length(notes) <= 2000))  -- events events_notes_len
+-- CHECK (((budget_cents >= 0) AND (budget_cents <= 100000000)))  -- events events_budget_range
+-- CHECK ((char_length(title) <= 120))  -- items items_title_len
+-- CHECK ((char_length(category) <= 60))  -- items items_category_len
+-- CHECK ((char_length(assignee) <= 60))  -- items items_assignee_len
+-- CHECK ((char_length(timing) <= 60))  -- items items_timing_len
+-- CHECK ((char_length(store) <= 120))  -- items items_store_len
+-- CHECK ((char_length(link) <= 2000))  -- items items_link_len
+-- CHECK (((cost_cents >= 0) AND (cost_cents <= 100000000)))  -- items items_cost_range
+-- CHECK ((char_length(first_name) <= 60))  -- guests guests_first_name_len
+-- CHECK ((char_length(last_name) <= 60))  -- guests guests_last_name_len
+-- CHECK ((char_length(notes) <= 1000))  -- guests guests_notes_len
+-- CHECK ((char_length(name) <= 60))  -- helpers helpers_name_len
+-- CHECK ((char_length(section) <= 60))  -- menu_items menu_items_section_len
+-- CHECK ((char_length(name) <= 120))  -- menu_items menu_items_name_len
+-- CHECK ((char_length(servings) <= 60))  -- menu_items menu_items_servings_len
+-- CHECK ((char_length(notes) <= 1000))  -- menu_items menu_items_notes_len
+-- CHECK (((price_cents >= 0) AND (price_cents <= 100000000)))  -- menu_items menu_items_price_range
+-- CHECK (((qty >= (0)::numeric) AND (qty <= (100000)::numeric)))  -- menu_items menu_items_qty_range
+-- CHECK ((char_length(title) <= 120))  -- activities activities_title_len
+-- CHECK ((char_length(description) <= 2000))  -- activities activities_description_len
+-- CHECK ((char_length(timing) <= 60))  -- activities activities_timing_len
+-- CHECK ((char_length(helper) <= 60))  -- activities activities_helper_len
+-- CHECK (((cardinality(tags) <= 6) AND (char_length(array_to_string(tags, ','::text)) <= 300)))  -- activities activities_tags_len
+-- CHECK ((char_length(item) <= 120))  -- expenses expenses_item_len
+-- CHECK ((char_length(person) <= 60))  -- expenses expenses_person_len
+-- CHECK ((cost_cents <= 100000000))  -- expenses expenses_cost_max
+-- CHECK ((char_length(url) <= 2000))  -- inspiration inspiration_url_len
+-- CHECK ((char_length(caption) <= 120))  -- inspiration inspiration_caption_len
+-- CHECK ((char_length(actor) <= 120))  -- activity activity_actor_len
 
 -- Indexes
 CREATE UNIQUE INDEX events_code_key ON public.events USING btree (code);
@@ -101,6 +143,7 @@ CREATE UNIQUE INDEX pin_loves_event_id_pin_id_who_key ON public.pin_loves USING 
 CREATE INDEX pin_loves_event_id_idx ON public.pin_loves USING btree (event_id);
 CREATE INDEX designs_event_id_idx ON public.designs USING btree (event_id);
 CREATE INDEX items_event_id_idx ON public.items USING btree (event_id);
+CREATE INDEX photos_event_id_idx ON public.photos USING btree (event_id, created_at);
 
 -- Functions
 -- private.event_matches
@@ -277,7 +320,7 @@ declare e public.events; g public.guests; n text := nullif(trim(coalesce(p_note,
 begin
   select * into e from public.events where guest_code = upper(trim(p_code)) and length(trim(p_code)) >= 6;
   if e.id is null then raise exception 'party not found'; end if;
-  if e.event_date is not null and e.event_date < current_date then raise exception 'rsvp closed'; end if;
+  if e.event_date is not null and e.event_date < current_date - 1 then raise exception 'rsvp closed'; end if;
   if p_rsvp not in ('Yes', 'No') then raise exception 'bad rsvp'; end if;
   if char_length(n) > 300 then n := left(n, 300); end if;
   select * into g from public.guests where id = p_guest_id and event_id = e.id;
@@ -306,5 +349,6 @@ create policy "event members read" on public.activity for SELECT to anon,authent
 create policy "event members" on public.pin_loves for ALL to anon,authenticated using (private.can_access_event(event_id)) with check (private.can_access_event(event_id));
 create policy "event members" on public.items for ALL to anon,authenticated using (private.can_access_event(event_id)) with check (private.can_access_event(event_id));
 create policy "event members" on public.designs for ALL to anon,authenticated using (private.can_access_event(event_id)) with check (private.can_access_event(event_id));
+create policy "event members" on public.photos for ALL to anon,authenticated using (private.can_access_event(event_id)) with check (private.can_access_event(event_id));
 create policy "event members" on public.look_photos for ALL to anon,authenticated using (private.can_access_event(event_id)) with check (private.can_access_event(event_id));
 create policy "anyone reads templates" on public.templates for SELECT to anon,authenticated using (true);

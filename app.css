@@ -346,6 +346,16 @@ a.btn,a.navbtn{text-decoration:none}
 .sechead{font:800 22px/1.2 var(--round);margin:4px 4px 12px}
 .designs{margin:0 0 30px}
 .dlogo{background:linear-gradient(135deg,#00C4CC,#7D2AE8)}
+/* Photos on Ideas */
+.plogo{background:var(--rose)}
+.plogo svg{width:24px;height:24px}
+.photos .pinimg{background:var(--petal)}
+.pskel{display:block;aspect-ratio:1;background:var(--petal)}
+.pcap{display:block;padding:6px 4px 0;font-size:14px;color:var(--mute);overflow-wrap:anywhere}
+.photos .pin{overflow:visible}
+.photos .padd{margin:0 0 26px}
+.pinhelp label.btn,.photos label.btn{cursor:pointer}
+.vtext{width:auto;padding:0 14px;font-size:16px;font-weight:600}
 .dbtns{grid-template-columns:auto 1fr}
 .dbtns .btn.plain{padding:0 18px}
 .designs .dbtns .btn.plain{background:var(--surface)}
