@@ -113,7 +113,7 @@ const actions = fc.oneof(
   fc.tuple(fc.nat(), fc.constantFrom("Yes", "No", "")).map(([i, v]) => ({ name: `rsvp guest ${i} = ${v || "clear"}`, mut: true, run: async t => { await go(t, "guests"); if (!(await click(t, pick($$(t.d, "[data-act=guest]"), i)))) return false; return click(t, t.d.querySelector(`[data-act=setrsvp][data-v="${v}"]`)); } })),
   fc.tuple(text, text).map(([f, l]) => ({ name: `add guest ${JSON.stringify(f)} ${JSON.stringify(l)}`, mut: true, run: async t => { await go(t, "guests"); await click(t, t.d.querySelector("[data-act=addguest]")); await fillAndSubmit(t, { first_name: f, last_name: l }); return f.trim().length > 0; } })),
   fc.tuple(text, money).map(([s, c]) => ({ name: `log expense ${JSON.stringify(s)} ${c}`, mut: true, run: async t => { await go(t, "budget"); await click(t, t.d.querySelector("[data-act=addexp]")); await fillAndSubmit(t, { item: s, cost: c }); return s.trim().length > 0 && /^\$?[\d,]*\.?\d+$/.test(c.trim()) && !c.includes("-"); } })),
-  text.map(s => ({ name: `venue typed ${JSON.stringify(s)}`, mut: true, run: async t => { await go(t, "home"); await click(t, t.d.querySelector("[data-act=venue]")); const q = t.d.getElementById("vq"); if (!q) return false; q.value = s; await click(t, t.d.querySelector("[data-act=venuetyped]") || null); return !!s.trim(); } })),
+  text.map(s => ({ name: `venue typed ${JSON.stringify(s)}`, mut: true, run: async t => { await go(t, "home"); await click(t, t.d.querySelector("[data-act=venue]")); const q = t.d.getElementById("vq"); if (!q) return false; q.value = s; q.dispatchEvent(new t.w.Event("input", { bubbles: true })); await tick(400); await settle(t.w); await click(t, t.d.querySelector("[data-act=venuetyped]") || null); return s.trim().length >= 3; } })),
   fc.constant({ name: "remove venue", mut: true, run: async t => { await go(t, "home"); await click(t, t.d.querySelector("[data-act=venue]")); return click(t, t.d.querySelector("[data-act=venueclear]")); } }),
   fc.tuple(text, fc.constantFrom("2027-04-01", "", "2026-01-01")).map(([n, dte]) => ({ name: `edit details name=${JSON.stringify(n)} date=${dte}`, mut: true, run: async t => { await go(t, "more"); await click(t, t.d.querySelector("[data-act=details]")); await fillAndSubmit(t, { name: n, event_date: dte }); return n.trim().length > 0; } })),
   fc.nat().map(i => ({ name: "help activity", mut: true, run: async t => { await go(t, "activities"); return click(t, pick($$(t.d, "[data-act=help]"), i)); } })),
@@ -164,6 +164,7 @@ const actions = fc.oneof(
   fc.constant({ name: "open design help", run: async t => { await go(t, "ideas"); await click(t, t.d.querySelector("[data-act=designhelp]")); } }),
   fc.tuple(fc.constantFrom("", "14:00", "18:30", "23:00"), fc.constantFrom("", "17:00", "01:00", "14:00")).map(([st, en]) => ({ name: `set times start=${st || "none"} end=${en || "none"}`, mut: true, run: async t => { await go(t, "more"); await click(t, t.d.querySelector("[data-act=details]")); await fillAndSubmit(t, { start_time: st, end_time: en }); } })),
   fc.constantFrom("google", "file", "outlook").map(kind => ({ name: "add to calendar with " + kind, check: "cal", kind, run: async t => { await go(t, "home"); await click(t, t.d.querySelector("[data-act=addcal]")); } })),
+  fc.constant({ name: "open in maps", check: "maps", run: async t => { await go(t, "home"); await click(t, t.d.querySelector("[data-act=maps]")); } }),
   fc.constant({ name: "next save fails", fail: true, run: async t => { t.fake.ctl.failNext = true; } }),
   fc.constant({ name: "cancel any sheet", run: async t => { await click(t, t.d.querySelector("[data-act=close]")); } })
 );
@@ -270,6 +271,17 @@ async function runSequence(seq) {
         if (!a.want && added !== 0) p.push(`a bad link or blank name was saved as a design (${a.name})`);
         if (!a.want && added === 0 && !sheetOpen(t)) p.push("refused design closed the sheet without saying why");
         if (!a.want && added === 0 && !t.d.getElementById("toast").textContent.trim()) p.push("refused design showed no message");
+      }
+      if (a.check === "maps") {
+        const e = t.fake.db.events[0], opts = $$(t.d, "#sheet a.calopt");
+        if (!e.venue && t.d.querySelector("#app [data-act=maps]")) p.push("maps button shown with no venue");
+        if (e.venue && !sheetOpen(t)) p.push("maps button didn't open the maps sheet");
+        if (e.venue && sheetOpen(t)) {
+          const hosts = opts.map(o => new URL(o.href).hostname);
+          for (const h of ["maps.apple.com", "www.google.com", "waze.com"]) if (!hosts.includes(h)) p.push(`maps sheet is missing ${h}`);
+          if (opts.some(o => !decodeURIComponent(o.href.replace(/\+/g, " ")).includes(e.venue.trim()) && !(e.venue_lat != null && o.href.includes(String(e.venue_lat))))) p.push("a maps link doesn't point at the venue");
+          if (opts.some(o => o.target !== "_blank")) p.push("a maps link doesn't open in a new tab");
+        }
       }
       if (a.check === "cal") p.push(...calProblems(t, a.kind));
       if (t.skipWhen) { t.skipWhen = false; t.lastItem = null; }

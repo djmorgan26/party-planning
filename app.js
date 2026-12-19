@@ -110,6 +110,7 @@ const I = {
   photo: '<rect x="3" y="5" width="18" height="14" rx="2.5"/><circle cx="9" cy="10" r="1.8"/><path d="m4 17 5-4.5 4 3.5 3-2.5 4 3.5"/>',
   wallet: '<rect x="3" y="6" width="18" height="13" rx="2.5"/><path d="M3 10h18M16 14.5h2"/>',
   cal: '<rect x="3.5" y="5" width="17" height="15" rx="2.5"/><path d="M3.5 9.5h17M8 3v4M16 3v4"/>',
+  map: '<path d="M9 4.5 3.5 6.5v13L9 17.5l6 2 5.5-2v-13L15 6.5z"/><path d="M9 4.5v13M15 6.5v13"/>',
   calAdd: '<rect x="3.5" y="5" width="17" height="15" rx="2.5"/><path d="M3.5 9.5h17M8 3v4M16 3v4M12 12.5v5M9.5 15h5"/>',
   share: '<path d="M12 3v12M7.5 7.5 12 3l4.5 4.5M5 12v7a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-7"/>',
   person: '<circle cx="12" cy="8" r="4"/><path d="M4 21c1-4.3 4.2-6.5 8-6.5s7 2.2 8 6.5"/>',
@@ -194,7 +195,7 @@ function home() {
       <div class="facts">
         ${D ? `<span class="dateline"><span>${D.toLocaleDateString("en-US", { weekday: "long", month: "long", day: "numeric" })}${e.start_time ? ` at ${fmtTime(e.start_time)}${e.end_time ? `\u2013${fmtTime(e.end_time)}` : ""}` : ""}</span><button class="calbtn" data-act="addcal" aria-label="Add to calendar" title="Add to calendar">${svg(I.calAdd, 1.9)}</button></span>` : `<button class="add-inline" data-act="details">Add the date</button>`}
         ${D && !e.start_time ? `<button class="add-inline" data-act="details">Add a start time</button>` : ""}
-        ${e.venue ? `<button class="venue-line" data-act="venue"><b>${esc(e.venue)}</b>${e.venue_address ? `<span>${esc(e.venue_address)}</span>` : ""}</button>` : `<button class="add-inline" data-act="venue">Add the venue</button>`}
+        ${e.venue ? `<span class="dateline"><button class="venue-line" data-act="venue"><b>${esc(e.venue)}</b>${e.venue_address ? `<span>${esc(e.venue_address)}</span>` : ""}</button><button class="calbtn" data-act="maps" aria-label="Open in maps" title="Open in maps">${svg(I.map, 1.9)}</button></span>` : `<button class="add-inline" data-act="venue">Add the venue</button>`}
       </div>
     </div>
   </section>${mapCard()}${lookCard()}`;
@@ -258,15 +259,22 @@ function mapLinks(e) {
   const q = encodeURIComponent([e.venue, e.venue_address].filter(Boolean).join(", "));
   return {
     apple: e.venue_lat != null ? `https://maps.apple.com/?q=${encodeURIComponent(e.venue || "Venue")}&ll=${e.venue_lat},${e.venue_lng}` : `https://maps.apple.com/?q=${q}`,
-    google: `https://www.google.com/maps/search/?api=1&query=${q}`
+    google: `https://www.google.com/maps/search/?api=1&query=${q}`,
+    waze: e.venue_lat != null ? `https://waze.com/ul?ll=${e.venue_lat},${e.venue_lng}&navigate=yes` : `https://waze.com/ul?q=${q}&navigate=yes`
   };
 }
+function mapsSheet() {
+  const e = S.event, l = mapLinks(e);
+  const opt = (href, name, hint) => `<li><a class="cell calopt" href="${esc(href)}" data-act="calgo" target="_blank" rel="noopener"><span class="main"><span class="t">${name}</span><span class="s"><span>${hint}</span></span></span>${chev}</a></li>`;
+  const apple = opt(l.apple, "Apple Maps", "iPhone, iPad or Mac"), google = opt(l.google, "Google Maps", "Any phone or computer");
+  openSheet("Open in maps",
+    `<p class="lede" style="margin:4px 4px 14px">Get directions to ${esc([e.venue, e.venue_address].filter(Boolean).join(", "))}.</p>` +
+    group("", (/Android/i.test(navigator.userAgent) ? google + apple : apple + google) + opt(l.waze, "Waze", "Turn-by-turn driving")));
+}
 function mapCard() {
-  if (!S.event.venue) return "";
-  const l = mapLinks(S.event);
-  const img = hasSpot() ? `${CFG.supabaseUrl}/functions/v1/places?map=${S.event.venue_lat.toFixed(5)},${S.event.venue_lng.toFixed(5)}` : "";
-  return `<section class="mapcard">${img ? `<a href="${esc(l.apple)}" target="_blank" rel="noopener" class="mapimg"><img src="${esc(img)}" alt="Map showing ${esc(S.event.venue)}" loading="lazy" onerror="this.parentNode.remove()"></a><p class="mapattr">Map: Geoapify, © OpenStreetMap contributors</p>` : ""}
-    <div class="mapbtns"><a href="${esc(l.apple)}" target="_blank" rel="noopener">Apple Maps</a><a href="${esc(l.google)}" target="_blank" rel="noopener">Google Maps</a></div></section>`;
+  if (!S.event.venue || !hasSpot()) return "";
+  const img = `${CFG.supabaseUrl}/functions/v1/places?map=${S.event.venue_lat.toFixed(5)},${S.event.venue_lng.toFixed(5)}`;
+  return `<section class="mapcard"><button class="mapimg" data-act="maps" aria-label="Open ${esc(S.event.venue)} in maps"><img src="${esc(img)}" alt="Map showing ${esc(S.event.venue)}" loading="lazy" onerror="this.closest('.mapcard').remove()"></button><p class="mapattr">Map: Geoapify, © OpenStreetMap contributors</p></section>`;
 }
 let venueResults = [], venueTimer = null, nearMe = null;
 function placeLabel(a) {
@@ -1075,6 +1083,7 @@ document.addEventListener("click", async ev => {
     }
     case "details": detailsSheet(); break;
     case "addcal": calSheet(); break;
+    case "maps": mapsSheet(); break;
     case "calgo": setTimeout(closeSheet, 0); break;
     case "share": shareSheet(); break;
     case "whoami": whoSheet(false); break;

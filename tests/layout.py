@@ -87,7 +87,7 @@ VIEWS = ["home", "checklist", "guests", "more", "menu", "activities", "ideas", "
 SHEETS = {"pinviewer": "[data-act=pin]", "none": None, "item": "[data-act=item]", "guest": "[data-act=guest]", "details": "[data-act=details]", "share": "[data-act=share]",
           "newparty": "[data-act=newparty]", "venue": "[data-act=venue]", "who": "[data-act=whoami]", "expense": "[data-act=addexp]",
           "designs": None, "designview": "[data-act=opendesign]", "designfail": None, "adddesign": "[data-act=adddesign]", "editdesign": "[data-act=design]",
-          "designhelp": "[data-act=designhelp]", "calendar": "[data-act=addcal]", "addidea": "[data-act=addidea]", "nodesigns": None}
+          "designhelp": "[data-act=designhelp]", "calendar": "[data-act=addcal]", "maps": "[data-act=maps]", "addidea": "[data-act=addidea]", "nodesigns": None}
 DESIGN_CASES = ("designs", "designview", "designfail", "adddesign", "editdesign", "designhelp", "addidea", "nodesigns")
 
 @settings(max_examples=int(sys.argv[1]) if len(sys.argv) > 1 else 120, deadline=None, suppress_health_check=list(HealthCheck), phases=[Phase.generate])
@@ -127,7 +127,7 @@ def test_layout(width, view, sheet, long, named):
             page.evaluate("location.hash='ideas'"); page.wait_for_timeout(250)
         if sheet in DESIGN_CASES:
             page.evaluate("location.hash='ideas'"); page.wait_for_timeout(250)
-        if sheet in ("venue", "calendar"):
+        if sheet in ("venue", "calendar", "maps"):
             page.evaluate("location.hash='home'"); page.wait_for_timeout(80)
         page.evaluate(f"document.querySelector('{target}')?.click()")
         page.wait_for_timeout(120)

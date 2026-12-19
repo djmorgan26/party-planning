@@ -7,7 +7,7 @@ A party-planning app for a small group of helpers. Built first for Ashleigh's "L
 
 ## What it does
 
-- **Home:** countdown ring, date and time with an add-to-calendar button (Apple, Google, Outlook or any app via an .ics file), venue with a map, theme and dress code, what's due next, your list, what still needs someone, and recent activity.
+- **Home:** countdown ring, date and time with an add-to-calendar button (Apple, Google, Outlook or any app via an .ics file), venue with a map and a maps button (Apple Maps, Google Maps or Waze), theme and dress code, what's due next, your list, what still needs someone, and recent activity.
 - **Checklist:** To buy, To do and To bring lists, grouped by section. Items have an owner, a due time ("Night before", a calendar date and time, or "Early March"), a store, a link and a cost. Anyone can claim an item.
 - **Guests:** RSVPs and notes.
 - **Menu:** food and drinks by section.
