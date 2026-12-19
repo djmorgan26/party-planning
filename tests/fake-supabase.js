@@ -2,7 +2,7 @@
 // failNext = true makes the next write return an error, to test rollback.
 function makeFake(seed) {
   const db = JSON.parse(JSON.stringify(seed));
-  for (const t of ["events", "helpers", "items", "guests", "menu_items", "activities", "expenses", "inspiration", "designs", "activity", "pin_loves", "look_photos"]) db[t] = db[t] || [];
+  for (const t of ["events", "helpers", "items", "guests", "menu_items", "activities", "expenses", "inspiration", "designs", "activity", "pin_loves", "look_photos", "templates"]) db[t] = db[t] || [];
   let n = 1;
   const id = () => "id" + (n++);
   const ctl = { failNext: false, writes: 0, navigatedTo: null, tableCalls: 0 };
@@ -101,7 +101,34 @@ function makeFake(seed) {
       db.activity.push({ id: id(), event_id: e.id, actor: (g.first_name + " " + (g.last_name || "")).trim(), text: msg, created_at: new Date(Date.now() + n).toISOString() });
       return Promise.resolve({ data: args.p_rsvp, error: null });
     }
-    if (name === "create_event") return Promise.resolve({ data: [{ code: "NEW123", share_key: "x".repeat(24) }], error: null });
+    if (name === "create_event") {  // mirrors create_event in supabase/schema.sql
+      if (!String(args.p_name || "").trim()) return Promise.resolve({ data: null, error: { message: "name required" } });
+      const t = (v, max) => { v = String(v ?? "").trim(); return v ? v.slice(0, max) : null; };
+      const ev = { id: id(), code: "N" + String(n).padStart(5, "0"), guest_code: "G" + String(n).padStart(5, "0"), share_key: "s".repeat(20) + n, name: String(args.p_name).trim(),
+        kind: t(args.p_kind, 60) || "Party", honoree: t(args.p_honoree, 120), event_date: args.p_date || null, start_time: null, end_time: null, venue: null, venue_address: null,
+        venue_lat: null, venue_lng: null, budget_cents: null, theme: null, dress_code: null, look: null };
+      db.events.push(ev); ctl.writes++;
+      const copyRows = (tbl, src, cols) => db[tbl].filter(r => r.event_id === src).forEach(r => db[tbl].push({ id: id(), event_id: ev.id, ...Object.fromEntries(cols.map(c => [c, r[c] ?? null])) }));
+      const src = args.p_copy_from ? db.events.find(e => e.share_key === args.p_copy_from || e.code === String(args.p_copy_from).toUpperCase()) : null;
+      if (src) {
+        if (src.look) { const { photo, ...rest } = src.look; ev.look = rest; }
+        copyRows("helpers", src.id, ["name", "is_owner", "sort"]); copyRows("items", src.id, ["list", "category", "title", "timing", "store", "link", "sort"]);
+        copyRows("activities", src.id, ["title", "description", "timing", "needs_helper", "sort", "tags"]); copyRows("menu_items", src.id, ["section", "name", "qty", "servings", "notes", "sort"]);
+        copyRows("designs", src.id, ["title", "url", "sort"]);
+        const who = t(args.p_creator, 60);
+        if (who && !db.helpers.some(h => h.event_id === ev.id && h.name.toLowerCase() === who.toLowerCase())) db.helpers.push({ id: id(), event_id: ev.id, name: who, is_owner: false, sort: 99 });
+      } else {
+        const tpl = args.p_template ? db.templates.find(x => x.slug === args.p_template) : null;
+        if (tpl) {
+          ev.look = tpl.look; ev.dress_code = tpl.dress_code; if (!t(args.p_kind, 60)) ev.kind = tpl.kind;
+          tpl.items.forEach((x, o) => { if (args.p_items == null || args.p_items.includes(o)) db.items.push({ id: id(), event_id: ev.id, list: x.list, category: x.category || null, title: x.title, assignee: null, timing: x.timing || null, done: false, store: null, link: null, cost_cents: null, sort: o }); });
+          tpl.activities.forEach((x, o) => db.activities.push({ id: id(), event_id: ev.id, title: x.title, description: x.description, timing: x.timing, helper: null, needs_helper: !!x.needs_helper, sort: o, tags: x.tags || [] }));
+          tpl.menu.forEach((x, o) => db.menu_items.push({ id: id(), event_id: ev.id, section: x.section, name: x.name, qty: null, servings: x.servings || null, price_cents: null, notes: x.notes || null, sort: o }));
+        }
+        if (t(args.p_creator, 60)) db.helpers.push({ id: id(), event_id: ev.id, name: t(args.p_creator, 60), is_owner: true, sort: 0 });
+      }
+      return Promise.resolve({ data: [{ share_key: ev.share_key, code: ev.code, id: ev.id }], error: null });
+    }
     return Promise.resolve({ data: null, error: { message: "unknown rpc" } });
   }
   return { client: { from, rpc }, db, ctl };

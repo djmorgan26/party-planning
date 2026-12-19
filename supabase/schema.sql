@@ -27,6 +27,7 @@ create table public.menu_items (id uuid not null default gen_random_uuid(), even
 
 create table public.pin_loves (id uuid not null default gen_random_uuid(), event_id uuid not null, pin_id text not null, who text not null, created_at timestamp with time zone not null default now());
 create table public.look_photos (event_id uuid not null, photo text not null, updated_at timestamp with time zone not null default now());
+create table public.templates (id uuid not null default gen_random_uuid(), slug text not null, kind text not null, name text not null, blurb text, sample_name text, dress_code text, look jsonb, items jsonb not null default '[]'::jsonb, activities jsonb not null default '[]'::jsonb, menu jsonb not null default '[]'::jsonb, sort integer not null default 0);  -- belongs to no party; changed only by migrations
 
 -- Constraints (pk, fk, checks)
 -- PRIMARY KEY (id)  -- events events_pkey
@@ -73,6 +74,18 @@ create table public.look_photos (event_id uuid not null, photo text not null, up
 -- CHECK (((char_length(photo) <= 300000) AND (photo ~ '^data:image/jpeg;base64,[A-Za-z0-9+/=]+$'::text)))  -- look_photos look_photos_photo_check
 -- PRIMARY KEY (event_id)  -- look_photos look_photos_pkey
 -- FOREIGN KEY (event_id) REFERENCES events(id) ON DELETE CASCADE  -- look_photos look_photos_event_id_fkey
+-- CHECK (((jsonb_typeof(activities) = 'array'::text) AND (jsonb_array_length(activities) <= 30)))  -- templates templates_activities_check
+-- CHECK ((char_length(blurb) <= 160))  -- templates templates_blurb_check
+-- CHECK ((char_length(dress_code) <= 120))  -- templates templates_dress_code_check
+-- CHECK (((jsonb_typeof(items) = 'array'::text) AND (jsonb_array_length(items) <= 80)))  -- templates templates_items_check
+-- CHECK (((char_length(kind) >= 1) AND (char_length(kind) <= 60)))  -- templates templates_kind_check
+-- CHECK (((look IS NULL) OR ((jsonb_typeof(look) = 'object'::text) AND (pg_column_size(look) <= 600))))  -- templates templates_look_check
+-- CHECK (((jsonb_typeof(menu) = 'array'::text) AND (jsonb_array_length(menu) <= 40)))  -- templates templates_menu_check
+-- CHECK (((char_length(name) >= 1) AND (char_length(name) <= 60)))  -- templates templates_name_check
+-- PRIMARY KEY (id)  -- templates templates_pkey
+-- CHECK ((char_length(sample_name) <= 80))  -- templates templates_sample_name_check
+-- CHECK ((slug ~ '^[a-z0-9-]{1,40}$'::text))  -- templates templates_slug_check
+-- UNIQUE (slug)  -- templates templates_slug_key
 
 -- Indexes
 CREATE UNIQUE INDEX events_code_key ON public.events USING btree (code);
@@ -164,39 +177,54 @@ begin
 end $function$
 ;
 
--- public.create_event
-CREATE OR REPLACE FUNCTION public.create_event(p_name text, p_kind text, p_honoree text, p_date date, p_copy_from text, p_creator text)
- RETURNS TABLE(share_key text, code text)
- LANGUAGE plpgsql
- SECURITY DEFINER
- SET search_path TO ''
-AS $function$
-declare e public.events; src uuid; src_look jsonb;
+-- public.create_event (copies a party, or starts one from a template with only the picked items)
+CREATE OR REPLACE FUNCTION public.create_event(p_name text, p_kind text, p_honoree text, p_date date, p_copy_from text, p_creator text,
+  p_template text DEFAULT NULL::text, p_items integer[] DEFAULT NULL::integer[])
+ returns table(share_key text, code text, id uuid) language plpgsql security definer set search_path to ''
+as $function$
+declare e public.events; src uuid; src_look jsonb; t public.templates; who text := nullif(left(trim(coalesce(p_creator, '')), 60), '');
 begin
   if coalesce(trim(p_name), '') = '' then raise exception 'name required'; end if;
   insert into public.events(name, kind, honoree, event_date)
-    values (trim(p_name), coalesce(nullif(trim(p_kind), ''), 'Party'), nullif(trim(p_honoree), ''), p_date)
+    values (left(trim(p_name), 120), coalesce(nullif(left(trim(p_kind), 60), ''), 'Party'), nullif(left(trim(p_honoree), 120), ''), p_date)
     returning * into e;
   if coalesce(p_copy_from, '') <> '' then
-    select id, look into src, src_look from public.events s where s.share_key = p_copy_from or s.code = upper(p_copy_from);
+    select s.id, s.look into src, src_look from public.events s where s.share_key = p_copy_from or s.code = upper(p_copy_from);
   end if;
   if src is not null then
-    if src_look is not null then update public.events set look = src_look - 'photo' where id = e.id; end if;
-    insert into public.helpers(event_id, name, is_owner, sort) select e.id, name, is_owner, sort from public.helpers where event_id = src;
+    if src_look is not null then update public.events set look = src_look - 'photo' where events.id = e.id; end if;
+    insert into public.helpers(event_id, name, is_owner, sort) select e.id, h.name, h.is_owner, h.sort from public.helpers h where h.event_id = src;
+    if who is not null and not exists (select 1 from public.helpers h where h.event_id = e.id and lower(h.name) = lower(who)) then
+      insert into public.helpers(event_id, name, is_owner, sort) values (e.id, who, false, 99);
+    end if;
     insert into public.items(event_id, list, category, title, timing, store, link, sort)
-      select e.id, list, category, title, timing, store, link, sort from public.items where event_id = src;
+      select e.id, i.list, i.category, i.title, i.timing, i.store, i.link, i.sort from public.items i where i.event_id = src;
     insert into public.activities(event_id, title, description, timing, needs_helper, sort, tags)
-      select e.id, title, description, timing, needs_helper, sort, tags from public.activities where event_id = src;
+      select e.id, a.title, a.description, a.timing, a.needs_helper, a.sort, a.tags from public.activities a where a.event_id = src;
     insert into public.menu_items(event_id, section, name, qty, servings, notes, sort)
-      select e.id, section, name, qty, servings, notes, sort from public.menu_items where event_id = src;
+      select e.id, m.section, m.name, m.qty, m.servings, m.notes, m.sort from public.menu_items m where m.event_id = src;
     insert into public.designs(event_id, title, url, sort)
-      select e.id, title, url, sort from public.designs where event_id = src;
-  elsif coalesce(trim(p_creator), '') <> '' then
-    insert into public.helpers(event_id, name, is_owner, sort) values (e.id, trim(p_creator), true, 0);
+      select e.id, d.title, d.url, d.sort from public.designs d where d.event_id = src;
+  else
+    if coalesce(p_template, '') <> '' then select * into t from public.templates tp where tp.slug = p_template; end if;
+    if t.id is not null then
+      update public.events set look = t.look, dress_code = t.dress_code,
+        kind = case when nullif(trim(p_kind), '') is null then t.kind else events.kind end where events.id = e.id;
+      insert into public.items(event_id, list, category, title, timing, sort)
+        select e.id, x->>'list', nullif(x->>'category', ''), x->>'title', nullif(x->>'timing', ''), (o - 1)::int
+        from jsonb_array_elements(t.items) with ordinality as a(x, o) where p_items is null or (o - 1)::int = any(p_items);
+      insert into public.activities(event_id, title, description, timing, needs_helper, sort, tags)
+        select e.id, x->>'title', x->>'description', x->>'timing', coalesce((x->>'needs_helper')::boolean, false), (o - 1)::int,
+          coalesce(array(select jsonb_array_elements_text(coalesce(x->'tags', '[]'))), '{}')
+        from jsonb_array_elements(t.activities) with ordinality as a(x, o);
+      insert into public.menu_items(event_id, section, name, servings, notes, sort)
+        select e.id, x->>'section', x->>'name', x->>'servings', x->>'notes', (o - 1)::int
+        from jsonb_array_elements(t.menu) with ordinality as a(x, o);
+    end if;
+    if who is not null then insert into public.helpers(event_id, name, is_owner, sort) values (e.id, who, true, 0); end if;
   end if;
-  return query select e.share_key, e.code;
-end $function$
-;
+  return query select e.share_key, e.code, e.id;
+end $function$;
 
 -- Guest RSVP link (/?g=<guest_code>). Guests never read tables: these three functions are all they can call.
 -- public.guest_party
@@ -279,3 +307,4 @@ create policy "event members" on public.pin_loves for ALL to anon,authenticated 
 create policy "event members" on public.items for ALL to anon,authenticated using (private.can_access_event(event_id)) with check (private.can_access_event(event_id));
 create policy "event members" on public.designs for ALL to anon,authenticated using (private.can_access_event(event_id)) with check (private.can_access_event(event_id));
 create policy "event members" on public.look_photos for ALL to anon,authenticated using (private.can_access_event(event_id)) with check (private.can_access_event(event_id));
+create policy "anyone reads templates" on public.templates for SELECT to anon,authenticated using (true);

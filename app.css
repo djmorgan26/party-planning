@@ -8,7 +8,7 @@
    Done:    sage         #8FB08A                                    */
 :root{
   --bg:#F7F1F2;--surface:#fff;--ink:#1D1A1C;--mute:#8C8589;--sep:#EADFE2;
-  --rose:#E0607E;--rose-ink:#B8405D;--petal:#FBE4E9;--sage:#8FB08A;--butter:#F6E7B8;
+  --rose:#E0607E;--rose-ink:#B8405D;--petal:#FBE4E9;--sage:#8FB08A;--butter:#F6E7B8;--accent2:#F6E7B8;--leaf:#FBF5E2;
   --fill:rgba(118,98,106,.10);--bar:rgba(247,241,242,.82);
   --round:ui-rounded,"SF Pro Rounded",Nunito,system-ui,sans-serif;
   --text:-apple-system,BlinkMacSystemFont,"SF Pro Text",system-ui,"Segoe UI",Roboto,sans-serif;
@@ -99,9 +99,9 @@ button.cell:active,.cell.tap:active{background:var(--fill)}
 a.calopt{color:inherit;text-decoration:none}
 a.calopt:active{background:var(--fill)}
 /* Home: invitation card */
-.invite{position:relative;text-align:center;border-radius:26px;padding:24px 18px 20px;margin:0 0 14px;overflow:hidden;
-  background:radial-gradient(circle at 12% 16%,color-mix(in srgb,var(--rose) 30%,transparent) 0 4px,transparent 5px),radial-gradient(circle at 87% 11%,var(--butter) 0 5px,transparent 6px),radial-gradient(circle at 93% 64%,color-mix(in srgb,var(--sage) 35%,transparent) 0 4px,transparent 5px),radial-gradient(circle at 6% 84%,var(--butter) 0 3px,transparent 4px),radial-gradient(120% 90% at 50% 0%,color-mix(in srgb,var(--petal) 70%,var(--surface)) 0%,var(--surface) 70%);
-  box-shadow:0 10px 30px -18px color-mix(in srgb,var(--rose-ink) 45%,transparent)}
+.invite{text-align:center;border-radius:26px;padding:24px 18px 20px;margin:0 0 14px;
+  box-shadow:0 10px 30px -18px color-mix(in srgb,var(--rose-ink) 45%,transparent);--bandh:66px;--sc:19px}
+html:is([data-pat=stripe],[data-pat=gingham],[data-pat=dots]) .invite{padding-top:84px}
 .invcount{display:inline-block;background:var(--rose);color:#fff;font-weight:700;font-size:13px;letter-spacing:.02em;padding:6px 12px;border-radius:999px;margin-bottom:14px}
 .invkind{font-size:12px;font-weight:700;letter-spacing:.14em;text-transform:uppercase;color:var(--rose-ink)}
 .invname{font:800 34px/1.05 var(--round);letter-spacing:-.02em;margin:6px 0 10px;overflow-wrap:anywhere}
@@ -427,12 +427,6 @@ body:has(.guestpage){padding-left:0}
 @media(min-width:1000px){body:has(.guestpage) .sheet,body:has(.guestpage) .toast{left:50%}}
 
 /* Colors and style */
-.swatches{display:grid;grid-template-columns:repeat(4,1fr);gap:10px 8px;background:var(--surface);border-radius:12px;padding:14px 10px}
-.swatch{display:grid;justify-items:center;gap:6px;font-size:13px;color:var(--ink);min-height:32px}
-.swatch .sw{width:46px;height:46px;border-radius:50%;display:grid;place-items:center;box-shadow:inset 0 0 0 1px rgba(0,0,0,.08);transition:box-shadow .15s}
-.swatch .sw i{width:24px;height:24px;border-radius:50%}
-.swatch[aria-pressed=true] .sw{box-shadow:inset 0 0 0 1px rgba(0,0,0,.08),0 0 0 2px var(--surface),0 0 0 4px var(--rose)}
-.swatch[aria-pressed=true]{font-weight:600}
 .field input.colorpick{flex:none;width:44px;height:32px;min-height:32px;padding:0;border:0;border-radius:8px;background:none;cursor:pointer}
 .colorpick::-webkit-color-swatch-wrapper{padding:0}
 .colorpick::-webkit-color-swatch{border:1px solid rgba(0,0,0,.1);border-radius:8px}
@@ -448,3 +442,68 @@ button.footlink{color:var(--rose-ink);margin:12px 4px 0}
 .banner{margin:0 0 14px;border-radius:20px;overflow:hidden;aspect-ratio:16/7;background:var(--petal)}
 .banner img{display:block;width:100%;height:100%;object-fit:cover}
 #stylephoto > .cell{display:flex}
+
+/* New party steps */
+.onboard{padding-bottom:calc(40px + var(--safe-b))}
+.obtop{display:grid;grid-template-columns:1fr auto 1fr;align-items:center;min-height:44px;margin:0 -4px 6px}
+.obtop .navbtn{justify-self:start}
+.obdots{display:flex;gap:6px}
+.obdots i{width:8px;height:8px;border-radius:50%;background:var(--sep)}
+.obdots i.on{background:var(--rose)}
+.onboard .obnext{margin-top:8px}
+.tplgrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:12px;margin:0 0 26px}
+.tplcard{position:relative;--bandh:36px;--sc:11px;display:flex;flex-direction:column;gap:4px;text-align:left;background:var(--surface);border-radius:16px;overflow:hidden;padding:48px 14px 14px;min-height:132px;box-shadow:0 1px 2px rgba(60,30,40,.05);transition:box-shadow .15s,transform .15s}
+.tplcard:active{transform:scale(.98)}
+.tplcard[aria-pressed=true]{box-shadow:0 0 0 2px var(--rose)}
+.tplcard.blank .tplname{font:700 17px/1.2 var(--round)}
+.tplblurb{font-size:14px;color:var(--mute);line-height:1.3}
+.tplmeta{margin-top:auto;padding-top:6px;font-size:13px;color:var(--rose-ink);font-weight:600}
+.obpickbar{display:flex;align-items:center;justify-content:space-between;margin:-4px 4px 10px;font-size:15px;color:var(--mute)}
+.obfoot{margin:-14px 16px 8px}
+body:has(.onboard){padding-left:0}
+.page.onboard{max-width:720px}
+@media(min-width:1000px){body:has(.onboard) .sheet,body:has(.onboard) .toast{left:50%}}
+@media(min-width:700px){.tplgrid{grid-template-columns:repeat(auto-fill,minmax(200px,1fr))}}
+.onboard .pickrow[aria-pressed=true]{background:none}
+.onboard .pickrow[aria-pressed=false] .t{color:var(--mute)}
+
+/* Decoration: a patterned band with a scalloped edge (like a tablecloth overlay), or confetti.
+   ".live" follows the page's own look through html[data-pat]; cards carry their own data-pat. */
+.deco{position:relative;overflow:hidden;background:radial-gradient(120% 90% at 50% 0%,color-mix(in srgb,var(--petal) 70%,var(--surface)) 0%,var(--surface) 70%)}
+.deco > :not(.band){position:relative}
+html:is([data-pat=stripe],[data-pat=gingham],[data-pat=dots]) .deco.live,.deco:is([data-pat=stripe],[data-pat=gingham],[data-pat=dots]){background:linear-gradient(180deg,var(--leaf),color-mix(in srgb,var(--leaf) 25%,var(--surface)) 85%)}
+html[data-pat=plain] .deco.live,.deco[data-pat=plain]{background:linear-gradient(180deg,color-mix(in srgb,var(--petal) 55%,var(--surface)),var(--surface) 80%)}
+.band{position:absolute;inset:0 0 auto;height:var(--bandh,40px);pointer-events:none;--pa:color-mix(in srgb,var(--rose) 60%,#fff)}
+html[data-pat=stripe] .band.live,.band[data-pat=stripe]{background:repeating-linear-gradient(90deg,var(--pa) 0 5px,#fff 5px 11px)}
+html[data-pat=gingham] .band.live,.band[data-pat=gingham]{background:linear-gradient(90deg,color-mix(in srgb,var(--pa) 60%,transparent) 50%,transparent 0) 0 0/14px 14px,linear-gradient(color-mix(in srgb,var(--pa) 60%,transparent) 50%,transparent 0) 0 0/14px 14px,#fff}
+html[data-pat=dots] .band.live,.band[data-pat=dots]{background:radial-gradient(circle,var(--pa) 0 3px,transparent 3.5px) 0 0/16px 16px,radial-gradient(circle,var(--accent2) 0 3px,transparent 3.5px) 8px 8px/16px 16px,#fff}
+html:is([data-pat=stripe],[data-pat=gingham],[data-pat=dots]) .band.live,.band:is([data-pat=stripe],[data-pat=gingham],[data-pat=dots]){
+  -webkit-mask-image:linear-gradient(#000 0 0),radial-gradient(circle closest-side,#000 97%,transparent);mask-image:linear-gradient(#000 0 0),radial-gradient(circle closest-side,#000 97%,transparent);
+  -webkit-mask-size:100% calc(100% - var(--sc,10px)),calc(var(--sc,10px) * 2) calc(var(--sc,10px) * 2);mask-size:100% calc(100% - var(--sc,10px)),calc(var(--sc,10px) * 2) calc(var(--sc,10px) * 2);
+  -webkit-mask-position:top,bottom;mask-position:top,bottom;-webkit-mask-repeat:no-repeat,round no-repeat;mask-repeat:no-repeat,round no-repeat}
+html[data-pat=confetti] .band.live,.band[data-pat=confetti]{background:radial-gradient(circle at 12% 16%,color-mix(in srgb,var(--rose) 30%,transparent) 0 4px,transparent 5px),radial-gradient(circle at 87% 11%,var(--accent2) 0 5px,transparent 6px),radial-gradient(circle at 93% 64%,color-mix(in srgb,var(--rose) 22%,transparent) 0 4px,transparent 5px),radial-gradient(circle at 6% 84%,var(--accent2) 0 3px,transparent 4px),radial-gradient(circle at 68% 26%,color-mix(in srgb,var(--accent2) 85%,var(--rose)) 0 2.5px,transparent 3.5px),radial-gradient(circle at 30% 8%,color-mix(in srgb,var(--rose) 20%,transparent) 0 2.5px,transparent 3.5px)}
+html[data-pat=confetti] .band.live{height:100%}
+.band.blank{background:repeating-linear-gradient(135deg,var(--fill) 0 8px,transparent 8px 16px)}
+.ghero{--bandh:58px;--sc:16px}
+html:is([data-pat=stripe],[data-pat=gingham],[data-pat=dots]) .ghero{padding-top:74px}
+
+/* Picking a look */
+.lookgrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(140px,1fr));gap:10px}
+.lookcard{display:flex;flex-direction:column;justify-content:flex-end;gap:8px;min-height:116px;padding:52px 12px 12px;border-radius:16px;text-align:left;color:var(--ink);
+  box-shadow:0 0 0 1px color-mix(in srgb,var(--rose) 14%,transparent),0 6px 16px -12px color-mix(in srgb,var(--rose-ink) 60%,transparent);--bandh:40px;--sc:12px;transition:box-shadow .15s,transform .15s}
+.lookcard:active{transform:scale(.98)}
+.lookcard[aria-pressed=true]{box-shadow:0 0 0 2px var(--surface),0 0 0 4px var(--rose-ink)}
+.lkname{font:700 17px/1.15 var(--round);color:var(--rose-ink)}
+.lkfoot{display:flex;align-items:center;justify-content:space-between;gap:6px}
+.lkpill{background:var(--rose);color:#fff;font-size:11px;font-weight:700;letter-spacing:.04em;padding:3px 9px;border-radius:999px}
+.lkdots{display:flex}.lkdots i{width:16px;height:16px;border-radius:50%;box-shadow:0 0 0 2px var(--surface)}.lkdots i + i{margin-left:-4px}
+.patgrid{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:8px;background:var(--surface);border-radius:12px;padding:12px 8px}
+.patpick{display:grid;justify-items:center;gap:6px;font-size:13px;color:var(--ink);min-height:32px}
+.patsw{display:block;width:100%;max-width:58px;height:44px;border-radius:12px;box-shadow:inset 0 0 0 1px var(--sep);--bandh:30px;--sc:7px}
+.patpick[aria-pressed=true] .patsw{box-shadow:0 0 0 2px var(--surface),0 0 0 4px var(--rose-ink)}
+.patpick[aria-pressed=true]{font-weight:600}
+@media(min-width:1000px){
+  .invite{--bandh:84px;--sc:27px}
+  html:is([data-pat=stripe],[data-pat=gingham],[data-pat=dots]) .invite{padding-top:104px}
+}
+@media(min-width:700px){.lookgrid{grid-template-columns:repeat(5,minmax(0,1fr))}}
