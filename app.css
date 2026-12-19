@@ -437,3 +437,29 @@ button.footlink{color:var(--rose-ink);margin:12px 4px 0}
 .banner{margin:0 0 14px;border-radius:20px;overflow:hidden;aspect-ratio:16/7;background:var(--petal)}
 .banner img{display:block;width:100%;height:100%;object-fit:cover}
 #stylephoto > .cell{display:flex}
+
+/* New party steps */
+.onboard{padding-bottom:calc(40px + var(--safe-b))}
+.obtop{display:grid;grid-template-columns:1fr auto 1fr;align-items:center;min-height:44px;margin:0 -4px 6px}
+.obtop .navbtn{justify-self:start}
+.obdots{display:flex;gap:6px}
+.obdots i{width:8px;height:8px;border-radius:50%;background:var(--sep)}
+.obdots i.on{background:var(--rose)}
+.onboard .obnext{margin-top:8px}
+.tplgrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:12px;margin:0 0 26px}
+.tplcard{--c:var(--rose);display:flex;flex-direction:column;gap:4px;text-align:left;background:var(--surface);border-radius:16px;overflow:hidden;padding:0 14px 14px;min-height:132px;box-shadow:0 1px 2px rgba(60,30,40,.05);transition:box-shadow .15s,transform .15s}
+.tplcard:active{transform:scale(.98)}
+.tplcard[aria-pressed=true]{box-shadow:0 0 0 2px var(--rose)}
+.tplband{display:block;height:34px;margin:0 -14px 8px;background:linear-gradient(135deg,color-mix(in srgb,var(--c) 75%,#fff),color-mix(in srgb,var(--c) 30%,#fff))}
+.tplcard.blank .tplband{background:repeating-linear-gradient(135deg,var(--fill) 0 8px,transparent 8px 16px)}
+.tplname{font:700 17px/1.2 var(--round)}
+.tplblurb{font-size:14px;color:var(--mute);line-height:1.3}
+.tplmeta{margin-top:auto;padding-top:6px;font-size:13px;color:var(--rose-ink);font-weight:600}
+.obpickbar{display:flex;align-items:center;justify-content:space-between;margin:-4px 4px 10px;font-size:15px;color:var(--mute)}
+.obfoot{margin:-14px 16px 8px}
+body:has(.onboard){padding-left:0}
+.page.onboard{max-width:720px}
+@media(min-width:1000px){body:has(.onboard) .sheet,body:has(.onboard) .toast{left:50%}}
+@media(min-width:700px){.tplgrid{grid-template-columns:repeat(auto-fill,minmax(200px,1fr))}}
+.onboard .pickrow[aria-pressed=true]{background:none}
+.onboard .pickrow[aria-pressed=false] .t{color:var(--mute)}

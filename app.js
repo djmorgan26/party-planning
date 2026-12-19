@@ -22,8 +22,10 @@ const normKey = k => { k = (k || "").trim(); return k.length <= 8 ? k.toUpperCas
 const params = new URLSearchParams(location.search);
 // /?g=CODE is a guest's RSVP link. It never touches this device's saved party, and the guest code can't open the plan.
 const guestCode = (params.get("g") || "").trim().toUpperCase().slice(0, 12);
-let eventKey = guestCode ? "" : normKey(params.get("k") || store.get("pp-key"));
-if (!guestCode && params.get("k")) store.set("pp-key", eventKey);
+// /?new is the step-by-step new party flow. Like the guest page, it doesn't open this device's saved party.
+const newFlow = !guestCode && params.has("new");
+let eventKey = guestCode || newFlow ? "" : normKey(params.get("k") || store.get("pp-key"));
+if (!guestCode && !newFlow && params.get("k")) store.set("pp-key", eventKey);
 if (!guestCode && eventKey && !params.get("k")) history.replaceState(null, "", "?k=" + encodeURIComponent(eventKey) + location.hash);
 
 /* Parties opened on this device, so people can switch between them */
@@ -82,7 +84,11 @@ function dueOf(w) {
   const D = evDate(); if (!D || !w) return null; const s = w.toLowerCase();
   if (s.includes("night before")) return new Date(D - MS);
   if (s.includes("morning of") || s.includes("day of")) return D;
-  if (s.includes("week before")) return new Date(D - 7 * MS);
+  const rel = s.match(/\b(\d+|a|one|two|three|four|five|six|eight)?\s*(day|week|month)s?\s+before\b/);
+  if (rel) {
+    const n = { a: 1, one: 1, two: 2, three: 3, four: 4, five: 5, six: 6, eight: 8 }[rel[1]] ?? (Number(rel[1]) || 1);
+    return rel[2] === "month" ? new Date(D.getFullYear(), D.getMonth() - n, D.getDate()) : new Date(D - n * (rel[2] === "week" ? 7 : 1) * MS);
+  }
   const ms = [...s.matchAll(/(early|mid|late)?\s*(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)/g)]; if (!ms.length) return null;
   const m = ms[ms.length - 1], mo = MON[m[2]]; let y = D.getFullYear(); if (mo > D.getMonth()) y--;
   const last = new Date(y, mo + 1, 0).getDate(), day = m[1] === "early" ? 7 : m[1] === "mid" ? 15 : last;
@@ -144,6 +150,7 @@ const emptyCell = (b, t) => `<li class="empty"><b>${b}</b>${t}</li>`;
 
 function render() {
   if (guestCode) return guestRender();
+  if (newFlow) return onboardRender();
   const r = route(), tab = SUB[r] || r;
   $("#tabbar").hidden = false;
   $("#tabbar").innerHTML = TABS.map(t => `<a href="#${t[0]}" class="${t[3] ? "wide" : ""}${t[0] === SUB[r] ? " sub-current" : ""}"${t[0] === r ? ' aria-current="page"' : ""}>${svg(t[2], 1.8)}${t[1]}</a>`).join("");
@@ -809,38 +816,38 @@ function styleSheet() {
   const saved = cleanLook(S.event.look);
   styleDraft = { ...saved, photoSrc: photo.src, photoNew: false, colors: [] };
   openSheet("Colors and style",
-    `<p class="lede" style="margin:4px 4px 14px">Change how this party's planner and RSVP page look for everyone. It doesn't change anything else.</p>` +
+    `<p class="lede" style="margin:4px 4px 14px">Change how this party's planner and RSVP page look for everyone. It doesn't change anything else.</p>` + styleFields() +
+    `<div class="options"><button type="button" class="btn plain" data-act="stylereset">Go back to the original look</button></div>`,
+    { onDone: styleSave });
+  styleShow();
+}
+const styleFields = () =>
     `<section class="group"><h2>Pick a look</h2><div class="swatches">${LOOKS.map(([k, n, a, bg]) => `<button type="button" class="swatch" data-act="stylepick" data-v="${k}" aria-pressed="false"><span class="sw" style="background:${bg}"><i style="background:${a}"></i></span><span>${n}</span></button>`).join("")}</div></section>` +
     `<section class="group"><h2>Your own colors</h2><div class="cells">
       <div class="field"><label for="f-accent">Main color</label><input type="color" id="f-accent" name="accent" class="colorpick"></div>
       <div class="field"><label for="f-bg">Background</label><input type="color" id="f-bg" name="bg" class="colorpick"></div></div>
       <p class="foot">Light backgrounds work best. Very dark ones are lightened so everything stays easy to read.</p></section>` +
     `<section class="group"><h2>Headings</h2><div class="seg" role="group" aria-label="Heading style">${FONTS.map(([k, n]) => `<button type="button" data-act="stylefont" data-v="${k}" aria-pressed="false" style="font-family:${esc(FONT_CSS[k])}">${n}</button>`).join("")}</div></section>` +
-    `<section class="group"><h2>From a photo</h2><div class="cells" id="stylephoto"></div><p class="foot">Pick a photo of the invitation, the decorations or anything in the party's colors, and the app takes its colors from it.</p></section>` +
-    `<div class="options"><button type="button" class="btn plain" data-act="stylereset">Go back to the original look</button></div>`,
-    {
-      onDone: async () => {
-        const d = styleDraft, was = cleanLook(S.event.look);
-        const next = { preset: d.preset, accent: d.accent, bg: d.bg, font: d.font, photo: was.photo }, said = [];
-        if (d.photoNew && d.photoSrc) {
-          const { error } = await db.from("look_photos").upsert({ event_id: S.event.id, photo: d.photoSrc });
-          if (error) { toast(FAIL); return false; }
-          next.photo = new Date().toISOString(); photo = { at: next.photo, src: d.photoSrc }; said.push(was.photo ? "changed the header photo" : "added a header photo");
-        } else if (!d.photoSrc && was.photo) {
-          const { error } = await db.from("look_photos").delete().eq("event_id", S.event.id);
-          if (error) { toast(FAIL); return false; }
-          next.photo = null; photo = { at: null, src: null }; said.push("removed the header photo");
-        }
-        const colorsChanged = next.accent !== was.accent || next.bg !== was.bg || next.preset !== was.preset;
-        if (colorsChanged) said.unshift(next.preset ? `changed the colors to ${lookName(next)}` : "changed the party colors");
-        if (next.font !== was.font) said.push(`set the headings to ${FONTS.find(f => f[0] === next.font)[1]}`);
-        if (!said.length && S.event.look) return true;
-        const ok = await updateEvent({ look: next });
-        if (ok) log(said.join(" and ") || `changed the colors to ${lookName(next)}`);
-        return ok;
-      }
-    });
-  styleShow();
+    `<section class="group"><h2>From a photo</h2><div class="cells" id="stylephoto"></div><p class="foot">Pick a photo of the invitation, the decorations or anything in the party's colors, and the app takes its colors from it.</p></section>`;
+async function styleSave() {
+  const d = styleDraft, was = cleanLook(S.event.look);
+  const next = { preset: d.preset, accent: d.accent, bg: d.bg, font: d.font, photo: was.photo }, said = [];
+  if (d.photoNew && d.photoSrc) {
+    const { error } = await db.from("look_photos").upsert({ event_id: S.event.id, photo: d.photoSrc });
+    if (error) { toast(FAIL); return false; }
+    next.photo = new Date().toISOString(); photo = { at: next.photo, src: d.photoSrc }; said.push(was.photo ? "changed the header photo" : "added a header photo");
+  } else if (!d.photoSrc && was.photo) {
+    const { error } = await db.from("look_photos").delete().eq("event_id", S.event.id);
+    if (error) { toast(FAIL); return false; }
+    next.photo = null; photo = { at: null, src: null }; said.push("removed the header photo");
+  }
+  const colorsChanged = next.accent !== was.accent || next.bg !== was.bg || next.preset !== was.preset;
+  if (colorsChanged) said.unshift(next.preset ? `changed the colors to ${lookName(next)}` : "changed the party colors");
+  if (next.font !== was.font) said.push(`set the headings to ${FONTS.find(f => f[0] === next.font)[1]}`);
+  if (!said.length && S.event.look) return true;
+  const ok = await updateEvent({ look: next });
+  if (ok) log(said.join(" and ") || `changed the colors to ${lookName(next)}`);
+  return ok;
 }
 function styleShow() {
   const d = styleDraft; if (!d) return;
@@ -949,7 +956,7 @@ function monthOptions() {
   }
   return out;
 }
-const WHEN_CHIPS = () => (evDate() ? ["Week before", "Night before", "Morning of", "Day of"] : []);
+const WHEN_CHIPS = () => (evDate() ? ["Month before", "2 weeks before", "Week before", "Night before", "Morning of", "Day of"] : []);
 function whenMode(i) {
   const t = i.timing || "";
   return i.due_date ? "__date" : t;
@@ -1161,13 +1168,18 @@ function addIdeaSheet() {
     </ul></section>`, {});
 }
 const DRESS = ["Casual", "Dressy casual", "Garden party", "Cocktail", "Sundress and florals", "Wear pink", "Wear neutrals"];
+/* Field groups shared by the edit sheets and the new-party steps, so both always match. */
+const KINDS = () => [...new Set((templates || []).map(t => t.kind).concat(["Baby shower", "Birthday", "Bridal shower", "Engagement party", "Bachelorette", "Holiday party", "Dinner party"]))];
+const nameFields = (e, ph = "Ava's 1st birthday") => box(fld("Name", "name", e.name, `required maxlength="120" placeholder="${esc(ph)}"`) + fld("Type", "kind", e.kind, 'placeholder="Birthday" list="kinds" maxlength="60" autocomplete="off"') + `<datalist id="kinds">${KINDS().map(k => `<option value="${esc(k)}">`).join("")}</datalist>` + fld("For", "honoree", e.honoree, 'placeholder="Optional" maxlength="120"'));
+const whenFields = (e, extra = "") => box(fld("Date", "event_date", e.event_date, 'type="date"') + fld("Start time", "start_time", e.start_time ? e.start_time.slice(0, 5) : "", 'type="time"') + fld("End time", "end_time", e.end_time ? e.end_time.slice(0, 5) : "", 'type="time"') + extra);
+const themeFields = e =>
+  `<section class="group"><div class="cells">${fld("Theme", "theme", e.theme, 'placeholder="Farmers market" maxlength="120" autocomplete="off"')}</div><p class="foot">The look, colors or idea for the party. Optional.</p></section>` +
+  `<section class="group"><div class="cells">${fld("Dress code", "dress_code", e.dress_code, 'placeholder="Optional" maxlength="120" list="dresslist" autocomplete="off"')}<datalist id="dresslist">${DRESS.map(d => `<option value="${d}">`).join("")}</datalist></div></section>` +
+  `<div class="chips wrap dresschips">${DRESS.map(d => `<button type="button" data-act="dresspick" data-v="${d}" aria-pressed="${e.dress_code === d}">${d}</button>`).join("")}</div>`;
 function lookSheet() {
   const e = S.event;
   openSheet("Theme and dress code",
-    `<section class="group"><div class="cells">${fld("Theme", "theme", e.theme, 'placeholder="Farmers market" maxlength="120" autocomplete="off"')}</div><p class="foot">The look, colors or idea for the party. Optional.</p></section>` +
-    `<section class="group"><div class="cells">${fld("Dress code", "dress_code", e.dress_code, 'placeholder="Optional" maxlength="120" list="dresslist" autocomplete="off"')}<datalist id="dresslist">${DRESS.map(d => `<option value="${d}">`).join("")}</datalist></div></section>` +
-    `<div class="chips wrap dresschips">${DRESS.map(d => `<button type="button" data-act="dresspick" data-v="${d}" aria-pressed="${e.dress_code === d}">${d}</button>`).join("")}</div>` +
-    `<button type="button" class="footlink" data-act="style">Change this app's colors to match</button>`,
+    themeFields(e) + `<button type="button" class="footlink" data-act="style">Change this app's colors to match</button>`,
     {
       onDone: async fd => {
         const theme = clean(String(fd.get("theme") || "").slice(0, 120)), dress_code = clean(String(fd.get("dress_code") || "").slice(0, 120));
@@ -1185,8 +1197,8 @@ function lookSheet() {
 function detailsSheet() {
   const e = S.event;
   openSheet("Event details",
-    box(fld("Name", "name", e.name, "required") + fld("Type", "kind", e.kind, 'placeholder="Baby shower"') + fld("For", "honoree", e.honoree, 'placeholder="Optional"')) +
-    box(fld("Date", "event_date", e.event_date, 'type="date"') + fld("Start time", "start_time", e.start_time ? e.start_time.slice(0, 5) : "", 'type="time"') + fld("End time", "end_time", e.end_time ? e.end_time.slice(0, 5) : "", 'type="time"') + `<button type="button" class="field" data-act="venue" style="width:100%"><label style="text-align:left">Venue</label><span style="flex:1;text-align:right;color:var(--mute);white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${esc(e.venue || "Not set yet")}</span>${chev}</button>`) +
+    nameFields(e) +
+    whenFields(e, `<button type="button" class="field" data-act="venue" style="width:100%"><label style="text-align:left">Venue</label><span style="flex:1;text-align:right;color:var(--mute);white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${esc(e.venue || "Not set yet")}</span>${chev}</button>`) +
     box(`<button type="button" class="field" data-act="look" style="width:100%"><label style="text-align:left">Theme and dress</label><span style="flex:1;text-align:right;color:var(--mute);white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${esc([e.theme, e.dress_code].filter(Boolean).join(", ") || "Not set yet")}</span>${chev}</button>`) +
     box(fld("Budget", "budget", e.budget_cents != null ? (e.budget_cents / 100).toFixed(0) : "", 'inputmode="decimal" placeholder="Optional"')),
     {
@@ -1198,11 +1210,11 @@ function detailsSheet() {
       }
     });
 }
-function shareSheet() {
+function shareSheet(isNew) {
   const link = location.origin + "/?k=" + encodeURIComponent(S.event.code);
-  openSheet("Share this party",
+  openSheet(isNew ? "Your party is ready" : "Share this party",
     `<div class="codebox"><span>Party code</span><b>${esc(S.event.code)}</b></div>` +
-    `<p class="lede" style="margin:4px 4px 14px">Anyone with the link or code can see and edit this party. Send it to the people helping plan.</p>` +
+    `<p class="lede" style="margin:4px 4px 14px">${isNew ? "Send the link to the people helping you plan. Anyone with it can see and edit the party." : "Anyone with the link or code can see and edit this party. Send it to the people helping plan."}</p>` +
     box(`<div class="field stack"><label for="f-link">Link</label><input id="f-link" value="${esc(link)}" readonly></div>`) +
     `<div class="options"><button type="button" class="btn" data-act="copylink">Copy link</button>${navigator.share ? `<button type="button" class="btn plain" data-act="sharelink">Share…</button>` : ""}</div>` +
     `<section class="group"><h2>Helpers</h2><ul class="cells">${S.helpers.map(h => `<li class="cell"><span class="main"><span class="t">${esc(h.name)}</span>${h.is_owner ? '<span class="s">Owner</span>' : ""}</span>${h.is_owner ? "" : `<button type="button" class="navbtn" data-act="delhelper" data-id="${h.id}" aria-label="Remove ${esc(h.name)}">Remove</button>`}</li>`).join("")}</ul></section>` +
@@ -1238,23 +1250,7 @@ function partiesSheet() {
     `<div class="options"><button type="button" class="btn plain" data-act="newparty">New party</button></div>`,
     { doneLabel: "Open", onDone: async fd => { const c = normKey(fd.get("code")); if (!c) { toast("Type a party code."); return false; } go(c); return true; } });
 }
-function newPartySheet() {
-  openSheet("New party",
-    box(fld("Name", "name", "", 'required placeholder="Ava\'s 1st birthday"') + fld("Type", "kind", "", 'placeholder="Birthday" list="kinds"') + `<datalist id="kinds">${["Baby shower", "Birthday", "Bridal shower", "Engagement party", "Bachelorette", "Holiday party", "Dinner party"].map(k => `<option value="${k}">`).join("")}</datalist>` + fld("For", "honoree", "", 'placeholder="Optional"') + fld("Date", "date", "", 'type="date"')) +
-    (S.event ? box(sel("Start with", "copy", "copy", [["copy", `Copy ${S.event.name}'s checklist`], ["", "A blank party"]])) + `<p class="lede" style="margin:-14px 16px 22px">Copying brings over the checklist, activities, menu items and helpers, with nothing claimed or checked off.</p>` : ""),
-    {
-      doneLabel: "Create",
-      onDone: async fd => {
-        const name = clean(fd.get("name")); if (!name) { toast("Give the party a name."); return false; }
-        const { data, error } = await db.rpc("create_event", { p_name: name, p_kind: clean(fd.get("kind")), p_honoree: clean(fd.get("honoree")), p_date: clean(fd.get("date")), p_copy_from: fd.get("copy") && S.event ? S.event.code : null, p_creator: me });
-        const row = Array.isArray(data) ? data[0] : data;
-        if (error || !row) { toast("Couldn't create the party. Try again."); return false; }
-        if (me) store.set("pp-me-next", me);
-        go(row.code); return true;
-      }
-    });
-}
-function setMe(n) { me = n; store.set("pp-me:" + S.event.id, n); render(); toast(`Hi, ${n}`); }
+function setMe(n) { me = n; store.set("pp-me:" + S.event.id, n); store.set("pp-me-last", n); render(); toast(`Hi, ${n}`); }
 
 /* ---------- Events ---------- */
 const find = (key, id) => S[key].find(r => r.id === id);
@@ -1340,7 +1336,13 @@ document.addEventListener("click", async ev => {
       break;
     }
     case "parties": partiesSheet(); break;
-    case "newparty": newPartySheet(); break;
+    case "newparty": location.href = "/?new"; break;
+    case "obtpl": { const t = (templates || []).find(x => x.slug === v); if (t) obPick({ tpl: t }); break; }
+    case "obscratch": obPick({}); break;
+    case "obcopy": obPick({ copy: v }); break;
+    case "obback": obBack(); break;
+    case "obpick": { const n = Number(v); O.picks.has(n) ? O.picks.delete(n) : O.picks.add(n); obPickShow(); break; }
+    case "obpickall": { const all = O.tpl ? O.tpl.items.length : 0; O.picks = O.picks.size === all ? new Set() : new Set(O.tpl.items.map((_, i) => i)); obPickShow(); break; }
     case "goparty": closeSheet(); if (!S.event || S.event.code !== v) go(v); break;
     case "copycode": try { await navigator.clipboard.writeText(S.event.code); toast("Code copied"); } catch { toast(S.event.code); } break;
     case "guestlink": guestLinkSheet(); break;
@@ -1373,7 +1375,7 @@ document.addEventListener("keydown", ev => {
   if (viewer && !viewer.hidden) { if (ev.key === "Escape") closePin(); if (ev.key === "ArrowRight") openPin(Number(viewer.dataset.i) + 1); if (ev.key === "ArrowLeft") openPin(Number(viewer.dataset.i) - 1); return; }
   if (ev.key === "Escape" && !$("#sheet").hidden) closeSheet();
 });
-addEventListener("hashchange", () => { if (guestCode) return; closePin(); closeDesign(); render(); scrollTo(0, 0); });
+addEventListener("hashchange", () => { if (guestCode || newFlow) return; closePin(); closeDesign(); render(); scrollTo(0, 0); });
 
 /* ---------- Keeping in sync ---------- */
 async function refresh() {
@@ -1484,6 +1486,121 @@ async function guestStart() {
   guestRender();
 }
 
+/* ---------- New party: a few steps, built from the same field groups as the edit sheets ---------- */
+// Templates live in the database (templates table), so they change without touching the code.
+let templates = null;
+async function loadTemplates() {
+  if (templates) return templates;
+  const { data, error } = await db.from("templates").select("*").order("sort", { ascending: true });
+  templates = error || !Array.isArray(data) ? [] : data;
+  return templates;
+}
+const O = { step: 0, tpl: null, copy: null, f: {}, picks: new Set(), busy: false };
+const OB_FIELDS = ["name", "kind", "honoree", "event_date", "start_time", "end_time", "theme", "dress_code", "me"];
+const obSteps = () => ["start", "basics", "theme", ...(O.copy ? [] : ["look"]), ...(O.tpl && O.tpl.items.length ? ["checklist"] : []), "you"];
+const plural = (n, one, many) => `${n} ${n === 1 ? one : many}`;
+const tplCount = t => [t.items.length && plural(t.items.length, "to-do", "to-dos"), t.activities.length && plural(t.activities.length, "activity", "activities")].filter(Boolean).join(" · ");
+const LIST_LABEL = { do: "To do", buy: "To buy", bring: "To bring" };
+const OB = {
+  start: () => {
+    const cards = (templates || []).map(t => `<button type="button" class="tplcard" data-act="obtpl" data-v="${esc(t.slug)}" aria-pressed="${O.tpl ? O.tpl.slug === t.slug : false}" style="--c:${cleanLook(t.look).accent}"><span class="tplband"></span><span class="tplname">${esc(t.name)}</span><span class="tplblurb">${esc(t.blurb || "")}</span><span class="tplmeta">${esc(tplCount(t))}</span></button>`).join("");
+    const mine = parties();
+    return { title: "What are you planning?", lede: "Pick a template to start with a checklist you can change, or start from scratch.", next: false,
+      body: `<div class="tplgrid">${cards}<button type="button" class="tplcard blank" data-act="obscratch" aria-pressed="${!O.tpl && !O.copy && O.step > 0}"><span class="tplband"></span><span class="tplname">Start from scratch</span><span class="tplblurb">An empty party. Add your own checklist as you go.</span></button></div>` +
+        (mine.length ? group("Or copy one of your parties", mine.slice(0, 6).map(p => `<li><button type="button" class="cell tap" data-act="obcopy" data-v="${esc(p.code)}"><span class="main"><span class="t">${esc(p.name)}</span><span class="s"><span>${esc(p.kind || "Party")}</span></span></span>${chev}</button></li>`).join(""), "Copying brings over the checklist, activities, menu, helpers and colors, with nothing claimed or checked off.") : "") };
+  },
+  basics: () => ({ title: "The basics", lede: "You can change any of this later.", body: nameFields(O.f, O.tpl ? O.tpl.sample_name || O.tpl.name : undefined) + whenFields(O.f) }),
+  theme: () => ({ title: "Theme and dress code", lede: "Optional. Guests see these on the RSVP page.", body: themeFields(O.f) }),
+  look: () => ({ title: "Pick the colors", lede: "This is how the planner and the RSVP page look, for everyone. You can change it any time from More.", body: styleFields() }),
+  checklist: () => {
+    const t = O.tpl, rows = l => t.items.map((it, n) => [it, n]).filter(([it]) => it.list === l).map(([it, n]) => { const on = O.picks.has(n);
+      return `<li><button type="button" class="cell tap pickrow" data-act="obpick" data-v="${n}" aria-pressed="${on}"><span class="check" aria-hidden="true" data-on="${on}">${svg(I.check, 3).replace("<svg", '<svg width="14" height="14"')}</span><span class="main"><span class="t">${esc(it.title)}</span>${it.timing || it.category ? `<span class="s">${[...new Set([it.timing, it.category].filter(Boolean))].map(x => `<span>${esc(x)}</span>`).join("")}</span>` : ""}</span></button></li>`; }).join("");
+    const extra = [t.activities.length && plural(t.activities.length, "activity idea", "activity ideas"), t.menu.length && plural(t.menu.length, "menu item", "menu items")].filter(Boolean).join(" and ");
+    return { title: "Starter checklist", lede: "Untick anything you don't need. Nothing is claimed or checked off yet.",
+      body: `<div class="obpickbar"><span id="obcount"></span><button type="button" class="navbtn" data-act="obpickall" id="obpickall"></button></div>` +
+        ["do", "buy", "bring"].map(l => rows(l) ? group(LIST_LABEL[l], rows(l)) : "").join("") +
+        `<p class="foot obfoot">${extra ? `It also adds ${esc(extra)}. ` : ""}Timings like “2 weeks before” turn into real dates once the party has a date.</p>` };
+  },
+  you: () => ({ title: "What's your name?", lede: "So helpers know who's who. It's saved on this device.", nextLabel: "Create party", body: box(fld("Your name", "me", O.f.me, 'required maxlength="60" autocomplete="given-name" placeholder="Your name"')) })
+};
+function onboardRender() {
+  const steps = obSteps(); O.step = Math.min(O.step, steps.length - 1);
+  const k = steps[O.step], st = OB[k]();
+  $("#tabbar").hidden = true;
+  app.innerHTML = `<div class="page onboard"><div class="obtop"><button type="button" class="navbtn" data-act="obback">${O.step ? "Back" : "Cancel"}</button><span class="obdots" role="img" aria-label="Step ${O.step + 1} of ${steps.length}">${steps.map((_, n) => `<i${n <= O.step ? ' class="on"' : ""}></i>`).join("")}</span><span class="obspace"></span></div>
+    <h1 class="large">${esc(st.title)}</h1><p class="lede">${esc(st.lede)}</p>
+    <form id="obForm" novalidate>${st.body}${st.next === false ? "" : `<div class="options obnext"><button type="submit" class="btn"${O.busy ? " disabled" : ""}>${O.busy ? "Creating…" : esc(st.nextLabel || "Continue")}</button></div>`}</form></div>`;
+  $("#obForm").onsubmit = ev => { ev.preventDefault(); obNext(); };
+  if (k === "look") styleShow();
+  if (k === "checklist") obPickShow();
+}
+function obSave() { const f = $("#obForm"); if (!f) return; for (const n of OB_FIELDS) if (f.elements[n]) O.f[n] = f.elements[n].value; }
+function obGo(step) { O.step = step; onboardRender(); scrollTo(0, 0); }
+function obPick({ tpl = null, copy = null }) {
+  const was = O.tpl;
+  O.tpl = tpl; O.copy = copy;
+  if (tpl) {
+    O.f.kind = tpl.kind;
+    if (!O.f.dress_code || (was && O.f.dress_code === was.dress_code)) O.f.dress_code = tpl.dress_code || "";
+    if (!was || was.slug !== tpl.slug) O.picks = new Set(tpl.items.map((_, n) => n));
+  } else if (was) { if (O.f.kind === was.kind) O.f.kind = ""; if (O.f.dress_code === was.dress_code) O.f.dress_code = ""; }
+  styleDraft = { ...cleanLook(tpl ? tpl.look : null), photoSrc: styleDraft && styleDraft.photoSrc || null, photoNew: !!(styleDraft && styleDraft.photoSrc), colors: styleDraft ? styleDraft.colors : [] };
+  applyLook(copy ? null : styleDraft);
+  obGo(1);
+}
+function obBack() {
+  obSave();
+  if (O.step > 0) return obGo(O.step - 1);
+  const k = store.get("pp-key"); location.href = k ? "/?k=" + encodeURIComponent(k) : "/";
+}
+function obNext() {
+  obSave();
+  const k = obSteps()[O.step];
+  if (k === "basics" && !clean(O.f.name)) { toast("Give the party a name."); return; }
+  if (k === "you") return obCreate();
+  obGo(O.step + 1);
+}
+function obPickShow() {
+  document.querySelectorAll("[data-act=obpick]").forEach(b => { const on = O.picks.has(Number(b.dataset.v)); b.setAttribute("aria-pressed", String(on)); b.querySelector(".check").dataset.on = String(on); });
+  const all = O.tpl ? O.tpl.items.length : 0, c = $("#obcount"), b = $("#obpickall");
+  if (c) c.textContent = `${O.picks.size} of ${all} picked`;
+  if (b) b.textContent = O.picks.size === all ? "Untick all" : "Pick all";
+}
+async function obCreate() {
+  const f = O.f, who = clean(String(f.me || "").slice(0, 60));
+  if (!who) { toast("Add your name so helpers know who's who."); return; }
+  if (O.busy) return;
+  O.busy = true; onboardRender();
+  const failed = () => { O.busy = false; onboardRender(); toast("Couldn't create the party. Try again."); };
+  const { data, error } = await db.rpc("create_event", {
+    p_name: clean(String(f.name || "").slice(0, 120)), p_kind: clean(String(f.kind || "").slice(0, 60)), p_honoree: clean(String(f.honoree || "").slice(0, 120)), p_date: clean(f.event_date),
+    p_copy_from: O.copy, p_creator: who, p_template: O.tpl ? O.tpl.slug : null, p_items: O.tpl ? [...O.picks].sort((a, b) => a - b) : null
+  });
+  const row = Array.isArray(data) ? data[0] : data;
+  if (error || !row || !row.code || !row.id) return failed();
+  // The rest is saved with the new party's own key, the same way any helper's edits are.
+  const c = window.supabase.createClient(CFG.supabaseUrl, CFG.supabaseKey, { global: { headers: { "x-event-key": row.code } }, auth: { persistSession: false, autoRefreshToken: false, detectSessionInUrl: false } });
+  const patch = { theme: clean(String(f.theme || "").slice(0, 120)), dress_code: clean(String(f.dress_code || "").slice(0, 120)) };
+  if (clean(f.start_time)) patch.start_time = f.start_time;
+  if (clean(f.end_time)) patch.end_time = f.end_time;
+  if (!O.copy && styleDraft) {
+    const d = styleDraft; patch.look = { preset: d.preset, accent: d.accent, bg: d.bg, font: d.font, photo: null };
+    if (d.photoSrc) { const { error: pe } = await c.from("look_photos").upsert({ event_id: row.id, photo: d.photoSrc }); if (!pe) patch.look.photo = new Date().toISOString(); }
+  }
+  const { error: ue } = await c.from("events").update(patch).eq("id", row.id);
+  await c.from("activity").insert({ event_id: row.id, actor: who, text: O.tpl ? `created the party from the ${O.tpl.name} template` : O.copy ? "created the party from a copy" : "created the party" });
+  store.set("pp-me-next", who); store.set("pp-me-last", who);
+  if (!ue) store.set("pp-welcome", row.code);
+  go(row.code);
+}
+async function onboardStart() {
+  document.title = "New party";
+  O.f.me = store.get("pp-me-last") || "";
+  styleDraft = { ...cleanLook(null), photoSrc: null, photoNew: false, colors: [] };
+  await loadTemplates();
+  onboardRender();
+}
+
 /* ---------- Start ---------- */
 function welcome(msg, withEntry = true) {
   $("#tabbar").hidden = true;
@@ -1497,6 +1614,7 @@ function welcome(msg, withEntry = true) {
 (async function start() {
   if (!window.supabase) return welcome("Couldn't load. Check your connection and refresh the page.", false);
   if (guestCode) return guestStart();
+  if (newFlow) return onboardStart();
   if (!eventKey) return welcome("Type the party code you were sent, or start a new party.");
   try { await loadAll(); }
   catch (e) {
@@ -1509,5 +1627,6 @@ function welcome(msg, withEntry = true) {
   }
   render();
   if (!me) whoSheet(true);
+  else if (store.get("pp-welcome") === S.event.code) { store.set("pp-welcome", null); shareSheet(true); }
 })();
 })();

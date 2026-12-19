@@ -25,7 +25,12 @@ PHOTO = "data:image/jpeg;base64,/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAgGBgcGBQgHBwcJ
 
 def seed(long):
     L = (lambda s: s + " " + "really long wording that keeps going" * 2) if long else (lambda s: s)
+    items = [{"list": l, "category": c, "title": L(t), "timing": tm} for l, c, t, tm in [("do", "Planning", "Send invitations", "4 weeks before"), ("buy", "Decorations", "Balloons", "Week before"),
+             ("buy", None, "Cake", "2 weeks before"), ("bring", "Supplies", "Serving dishes", None), ("do", "Day of", "Set up", "Morning of")]]
     return {
+        "templates": [{"id": f"t{i}", "slug": f"tpl-{i}", "kind": k, "name": L(n), "blurb": L("Games, gifts and sweet treats."), "sample_name": "Ava's shower", "dress_code": "Cocktail", "sort": i,
+                       "look": {"preset": p, "accent": a, "bg": b, "font": "rounded"}, "items": items, "activities": [{"title": "Advice cards", "description": "x", "timing": "During party", "needs_helper": False, "tags": []}], "menu": []}
+                      for i, (k, n, p, a, b) in enumerate([("Baby shower", "Baby shower", "blush", "#E0607E", "#F7F1F2"), ("Birthday", "Birthday party", "navy", "#3E5C8A", "#F2F4F7"), ("Dinner party", "Dinner party", "peach", "#E98A63", "#FBF3EF")])],
         "events": [{"id": "e1", "code": "GROWN7", "guest_code": "GST4KW", "theme": L("Farmers market") if long else None, "dress_code": "Garden party" if long else None, "share_key": "k" * 24, "name": L("Locally Grown"), "kind": "Baby shower", "honoree": "Ashleigh",
                     "event_date": "2027-03-21", "start_time": "14:00:00" if long else None, "end_time": "17:30:00" if long else None, "venue": L("Henri's Bakery & Deli") if long else None,
                     "venue_address": "400 Active Oval, Atlanta, Georgia" if long else None, "venue_lat": None, "venue_lng": None, "budget_cents": 50000 if long else None}],
@@ -93,7 +98,8 @@ SHEETS = {"pinviewer": "[data-act=pin]", "none": None, "item": "[data-act=item]"
           "newparty": "[data-act=newparty]", "venue": "[data-act=venue]", "who": "[data-act=whoami]", "expense": "[data-act=addexp]",
           "designs": None, "designview": "[data-act=opendesign]", "designfail": None, "adddesign": "[data-act=adddesign]", "editdesign": "[data-act=design]",
           "designhelp": "[data-act=designhelp]", "calendar": "[data-act=addcal]", "maps": "[data-act=maps]", "addidea": "[data-act=addidea]", "nodesigns": None,
-          "guestlink": "[data-act=guestlink]", "style": "[data-act=style]", "styled": None, "claimpick": None, "guestfind": None, "guestresults": None, "guestanswer": None, "guestdone": None, "guestcal": None}
+          "guestlink": "[data-act=guestlink]", "style": "[data-act=style]", "styled": None, "newstart": None, "newbasics": None, "newtheme": None, "newlook": None, "newchecklist": None, "newname": None, "claimpick": None, "guestfind": None, "guestresults": None, "guestanswer": None, "guestdone": None, "guestcal": None}
+NEW_CASES = ("newstart", "newbasics", "newtheme", "newlook", "newchecklist", "newname")
 GUEST_CASES = ("guestfind", "guestresults", "guestanswer", "guestdone", "guestcal")
 DESIGN_CASES = ("designs", "designview", "designfail", "adddesign", "editdesign", "designhelp", "addidea", "nodesigns")
 
@@ -120,6 +126,22 @@ def test_layout(width, view, sheet, long, named):
       {'localStorage.setItem("pp-me:e1", "Jen");' if named else ''}
     """)
     page.add_init_script("window.addEventListener('DOMContentLoaded',()=>{window.PARTY_CONFIG={supabaseUrl:'https://example.supabase.co',supabaseKey:'pk'}})")
+    if sheet in NEW_CASES:  # the new party steps live at /?new
+        page.add_init_script(f"localStorage.setItem('pp-parties', JSON.stringify([{{code:'GROWN7',name:{json.dumps(data['events'][0]['name'])},kind:'Baby shower'}}]))")
+        page.goto(f"{BASE}/index.html?new")
+        page.wait_for_selector("h1", timeout=5000)
+        page.wait_for_timeout(100)
+        target = NEW_CASES.index(sheet)
+        if target >= 1: page.evaluate("document.querySelector('[data-act=obtpl]').click()"); page.wait_for_timeout(60)
+        if target >= 2: page.evaluate(f"document.querySelector('#obForm [name=name]').value = {json.dumps(data['events'][0]['name'])}")
+        for _ in range(target - 1):
+            page.evaluate("document.getElementById('obForm').requestSubmit()"); page.wait_for_timeout(60)
+        problems = page.evaluate(CHECK)
+        for p in problems:
+            key = "".join(ch for ch in p if not ch.isdigit())[:90]
+            FOUND.setdefault(key, (p, dict(width=width, view="new party", sheet=sheet, long=long)))
+        ctx.close()
+        return
     if sheet in GUEST_CASES:  # the guest RSVP page is its own page, reached with ?g=
         page.goto(f"{BASE}/index.html?g=GST4KW")
         page.wait_for_selector("h1", timeout=5000)

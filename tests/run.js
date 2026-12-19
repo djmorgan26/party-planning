@@ -12,7 +12,20 @@ const html = fs.readFileSync(path.join(APP, "index.html"), "utf8").replace(/<scr
 const appJs = fs.readFileSync(path.join(APP, "app.js"), "utf8");
 
 const EVENT = { id: "e1", code: "GROWN7", guest_code: "GST4KW", share_key: "k".repeat(24), name: "Locally Grown", kind: "Baby shower", honoree: "Ashleigh", event_date: "2027-03-21", start_time: null, end_time: null, venue: null, venue_address: null, venue_lat: null, venue_lng: null, budget_cents: null };
+// Templates as the templates table holds them; one has HTML in its text to check escaping.
+const TEMPLATES = [
+  { id: "t0", slug: "baby-shower", kind: "Baby shower", name: "Baby shower", blurb: "Games & gifts", sample_name: "Ava's shower", dress_code: "Sundress and florals", sort: 0,
+    look: { preset: "blush", accent: "#E0607E", bg: "#F7F1F2", font: "rounded" },
+    items: [{ list: "do", category: "Planning", title: "Send invitations", timing: "4 weeks before" }, { list: "buy", category: "Decorations", title: "Balloons", timing: "Week before" },
+      { list: "buy", category: null, title: "Cake", timing: "2 weeks before" }, { list: "bring", category: "Supplies", title: "Serving dishes", timing: null }, { list: "do", category: "Day of", title: "Set up", timing: "Morning of" }],
+    activities: [{ title: "Advice cards", description: "Guests write advice.", timing: "Beginning of party", needs_helper: false, tags: ["Keepsake"] }],
+    menu: [{ section: "Sweets", name: "Cupcakes", servings: "24", notes: null }] },
+  { id: "t1", slug: "dinner", kind: "Dinner party", name: 'Dinner <i class="pbt-inject">x</i>', blurb: '"><img class="pbt-inject" src=x>', sample_name: "Friday dinner", dress_code: null, sort: 1,
+    look: { preset: null, accent: "#2E8B8B", bg: "#EEF6F6", font: "serif" },
+    items: [{ list: "do", category: null, title: '<i class="pbt-inject">x</i> Plan the menu', timing: "Week before" }], activities: [], menu: [] }
+];
 const seed = () => ({
+  templates: TEMPLATES,
   events: [EVENT],
   helpers: ["Ashleigh", "Jen", "Lynn", "Group"].map((name, i) => ({ id: "h" + i, event_id: "e1", name, is_owner: i === 0, sort: i })),
   items: [
@@ -32,7 +45,7 @@ const seed = () => ({
 const tick = (ms = 0) => new Promise(r => setTimeout(r, ms));
 async function settle(w) { for (let i = 0; i < 6; i++) await tick(0); }
 
-async function boot(url = "https://ashleighs-parties.vercel.app/?k=GROWN7#home") {
+async function boot(url = "https://ashleighs-parties.vercel.app/?k=GROWN7#home", storage = {}) {
   const fake = makeFake(seed());
   const errors = [];
   const vc = new VirtualConsole();
@@ -59,6 +72,7 @@ async function boot(url = "https://ashleighs-parties.vercel.app/?k=GROWN7#home")
   };
   w.addEventListener("error", e => errors.push("window error: " + e.message));
   w.addEventListener("unhandledrejection", e => errors.push("unhandled rejection: " + (e.reason && e.reason.stack || e.reason)));
+  for (const [k, v] of Object.entries(storage)) w.localStorage.setItem(k, v);
   w.eval(appJs);
   await tick(20); await settle(w);
   return { w, d: w.document, fake, errors, dom };
@@ -432,6 +446,117 @@ async function runGuestSequence(seq) {
   return { ok: true };
 }
 
+// ---------- new party steps (/?new): random choices through the whole flow ----------
+const newPlan = fc.record({
+  start: fc.constantFrom("t0", "t1", "scratch", "copy"), name: fc.oneof(fc.constant(""), text), kind: fc.option(text, { nil: null }), date: fc.constantFrom("", "2027-05-01"),
+  start_time: fc.constantFrom("", "15:00"), theme: fc.oneof(fc.constant(""), text), dress: fc.option(fc.constantFrom("Cocktail", "Wear pink"), { nil: null }),
+  preset: fc.option(fc.constantFrom("lavender", "navy", "butter"), { nil: null }), font: fc.option(fc.constantFrom("serif", "clean"), { nil: null }),
+  toggles: fc.array(fc.nat(), { maxLength: 6 }), pickAll: fc.boolean(), who: fc.oneof(fc.constant(""), text), backAt: fc.option(fc.nat({ max: 5 }), { nil: null }), fail: fc.boolean()
+});
+async function runNewFlow(plan) {
+  const t = await boot("https://ashleighs-parties.vercel.app/?new", { "pp-parties": JSON.stringify([{ code: "GROWN7", name: "Locally Grown", kind: "Baby shower" }]) });
+  const steps = [], p = [];
+  const h1 = () => (t.d.querySelector("h1") || {}).textContent || "";
+  const next = async () => { const f = t.d.getElementById("obForm"); f.dispatchEvent(new t.w.Event("submit", { cancelable: true, bubbles: true })); await tick(5); await settle(t.w); };
+  const setField = (n, v) => { const el = t.d.querySelector(`#obForm [name="${n}"]`); if (el) el.value = v; };
+  const check = () => {
+    if (t.errors.length) p.push("script error: " + t.errors.join(" ;; "));
+    if (t.d.querySelector(".pbt-inject")) p.push("template text was turned into HTML (injection)");
+    if (!t.d.getElementById("tabbar").hidden) p.push("the planning tabs show during the new party steps");
+    if (/\bundefined\b|\bNaN\b|\[object Object\]/.test(t.d.getElementById("app").textContent) && !/undefined|NaN/.test(JSON.stringify(plan))) p.push("broken value shown in the new party steps");
+  };
+  try {
+    check();
+    if ((t.d.querySelectorAll("[data-act=obtpl]").length) !== TEMPLATES.length) p.push("not every template is offered");
+    const before = t.fake.db.events.length;
+    if (plan.start === "scratch") await click(t, t.d.querySelector("[data-act=obscratch]"));
+    else if (plan.start === "copy") await click(t, t.d.querySelector("[data-act=obcopy]"));
+    else await click(t, t.d.querySelector(`[data-act=obtpl][data-v="${TEMPLATES.find(x => x.id === plan.start).slug}"]`));
+    steps.push("start " + plan.start); check();
+    const tpl = TEMPLATES.find(x => x.id === plan.start);
+    // basics
+    if (h1() !== "The basics") p.push(`after picking a start, the step is "${h1()}"`);
+    if (tpl && t.d.querySelector('#obForm [name="kind"]')?.value !== tpl.kind) p.push("the template's party type isn't filled in");
+    setField("name", plan.name); if (plan.kind !== null) setField("kind", plan.kind); setField("event_date", plan.date); setField("start_time", plan.start_time);
+    await next(); steps.push(`basics name=${JSON.stringify(plan.name)}`); check();
+    if (!plan.name.trim()) {
+      if (h1() !== "The basics") p.push("continued without a party name");
+      if (!t.d.getElementById("toast").textContent.trim()) p.push("a missing name showed no message");
+      plan.name = "Fallback party"; setField("name", plan.name); await next(); check();
+    }
+    if (plan.backAt === 0) { await click(t, t.d.querySelector("[data-act=obback]")); steps.push("back"); if (h1() !== "The basics") p.push("Back didn't return to the basics"); else if (t.d.querySelector('#obForm [name="name"]').value !== plan.name) p.push("going back lost the party name"); await next(); }
+    // theme and dress code
+    if (h1() !== "Theme and dress code") p.push(`expected the theme step, got "${h1()}"`);
+    if (tpl && tpl.dress_code && t.d.querySelector('#obForm [name="dress_code"]')?.value !== tpl.dress_code) p.push("the template's dress code isn't suggested");
+    setField("theme", plan.theme);
+    if (plan.dress) await click(t, t.d.querySelector(`[data-act=dresspick][data-v="${plan.dress}"]`));
+    const dressTyped = t.d.querySelector('#obForm [name="dress_code"]')?.value ?? "";
+    await next(); steps.push("theme"); check();
+    // colors (not when copying a party)
+    if (plan.start !== "copy") {
+      if (h1() !== "Pick the colors") p.push(`expected the colors step, got "${h1()}"`);
+      if (tpl && t.d.querySelector("[data-act=stylepick][aria-pressed=true]")?.dataset.v !== (tpl.look.preset || undefined)) p.push("the template's colors aren't preselected");
+      if (plan.preset) await click(t, t.d.querySelector(`[data-act=stylepick][data-v=${plan.preset}]`));
+      if (plan.font) await click(t, t.d.querySelector(`[data-act=stylefont][data-v=${plan.font}]`));
+      await next(); steps.push("colors"); check();
+    }
+    // starter checklist (templates only)
+    let picked = null;
+    if (tpl) {
+      if (h1() !== "Starter checklist") p.push(`expected the checklist step, got "${h1()}"`);
+      const rows = () => [...t.d.querySelectorAll("[data-act=obpick]")];
+      if (rows().length !== tpl.items.length) p.push(`checklist step shows ${rows().length} items, template has ${tpl.items.length}`);
+      if (rows().some(r => r.getAttribute("aria-pressed") !== "true")) p.push("starter items aren't all picked to begin with");
+      if (plan.pickAll) await click(t, t.d.querySelector("[data-act=obpickall]"));
+      for (const i of plan.toggles) await click(t, pick(rows(), i));
+      picked = rows().filter(r => r.getAttribute("aria-pressed") === "true").map(r => Number(r.dataset.v));
+      const shown = (t.d.getElementById("obcount") || {}).textContent || "";
+      if (!shown.startsWith(`${picked.length} of ${tpl.items.length}`)) p.push(`checklist count says "${shown}" with ${picked.length} picked`);
+      await next(); steps.push("checklist"); check();
+    }
+    // your name, then create
+    if (h1() !== "What's your name?") p.push(`expected the name step, got "${h1()}"`);
+    setField("me", plan.who);
+    if (plan.fail) t.fake.ctl.failNext = true;
+    await next(); steps.push(`create as ${JSON.stringify(plan.who)}${plan.fail ? " (fails)" : ""}`); await tick(10); await settle(t.w); check();
+    const made = t.fake.db.events.slice(before);
+    if (!plan.who.trim()) {
+      if (made.length) p.push("a party was created without the planner's name");
+      if (!t.d.getElementById("toast").textContent.trim()) p.push("a missing planner name showed no message");
+    } else if (plan.fail) {
+      if (made.length) p.push("a failed create still made a party");
+      if (!/Couldn't/.test(t.d.getElementById("toast").textContent)) p.push("a failed create showed no error");
+      if (h1() !== "What's your name?") p.push("a failed create left the name step");
+    } else {
+      if (made.length !== 1) { p.push(`creating made ${made.length} parties`); return { ok: false, problems: p, steps }; }
+      const e = made[0], items = t.fake.db.items.filter(i => i.event_id === e.id);
+      if (e.name !== plan.name.trim()) p.push(`party saved as "${e.name}", typed "${plan.name}"`);
+      if (tpl) {
+        const want = picked.map(i => tpl.items[i].title).sort(), got = items.map(i => i.title).sort();
+        if (JSON.stringify(want) !== JSON.stringify(got)) p.push(`picked ${want.length} starter items but the party has ${got.length}`);
+        if (items.some(i => i.assignee || i.done)) p.push("starter items came in claimed or checked off");
+        if (t.fake.db.activities.filter(a => a.event_id === e.id).length !== tpl.activities.length) p.push("the template's activities weren't added");
+      }
+      if (plan.start === "copy" && items.length !== t.fake.db.items.filter(i => i.event_id === "e1").length) p.push("copying a party didn't bring its checklist");
+      if (plan.start === "scratch" && items.length) p.push("a party from scratch has checklist items");
+      if ((e.theme || "") !== plan.theme.trim().slice(0, 120)) p.push(`theme saved as ${JSON.stringify(e.theme)}, typed ${JSON.stringify(plan.theme)}`);
+      if ((e.dress_code || "") !== dressTyped.trim().slice(0, 120)) p.push(`dress code saved as ${JSON.stringify(e.dress_code)}, chose ${JSON.stringify(dressTyped)}`);
+      if (plan.start_time && !(e.start_time || "").startsWith(plan.start_time)) p.push("the start time wasn't saved");
+      if (plan.start !== "copy") {
+        const wantPreset = plan.preset || (tpl ? tpl.look.preset : "blush");
+        if (!e.look || e.look.preset !== wantPreset) p.push(`colors saved as ${JSON.stringify(e.look)}, chose ${wantPreset}`);
+        const wantFont = plan.font || (plan.preset ? { lavender: "rounded", navy: "serif", butter: "rounded" }[plan.preset] : tpl ? tpl.look.font : "rounded");
+        if (e.look && e.look.font !== wantFont) p.push(`headings saved as ${e.look.font}, chose ${wantFont}`);
+      }
+      if (!t.fake.db.helpers.some(h => h.event_id === e.id && h.name === plan.who.trim().slice(0, 60))) p.push("the planner isn't a helper on the new party");
+      if (!t.fake.db.activity.some(a => a.event_id === e.id && /created the party/.test(a.text))) p.push("creating the party isn't in Recent activity");
+      if (t.fake.db.events[0].name !== EVENT.name || t.fake.db.events[0].look) p.push("creating a party changed another party");
+      if (t.w.localStorage.getItem("pp-me-next") !== plan.who.trim().slice(0, 60)) p.push("the planner's name isn't carried to the new party");
+    }
+  } finally { t.w.close(); }
+  return p.length ? { ok: false, problems: p, steps } : { ok: true };
+}
+
 (async () => {
   const runs = Number(process.argv[2] || 150);
   const found = new Map();
@@ -451,6 +576,12 @@ async function runGuestSequence(seq) {
     if (!r.ok) for (const p of r.problems) { const key = p.replace(/".*?"|\d+/g, "…").slice(0, 120); if (!found.has(key)) found.set(key, { example: p, steps: r.steps.slice(-6) }); }
     return true;
   }), { numRuns: guestRuns, seed: Number(process.argv[3] || Date.now() % 100000) });
-  console.log(`\n${runs} random sessions and ${guestRuns} guest sessions. Distinct problems: ${found.size}`);
+  const newRuns = Math.max(30, Math.round(runs / 3));
+  await fc.assert(fc.asyncProperty(newPlan, async plan => {
+    const r = await runNewFlow({ ...plan });
+    if (!r.ok) for (const q of r.problems) { const key = q.replace(/".*?"|\d+/g, "…").slice(0, 120); if (!found.has(key)) found.set(key, { example: q, steps: r.steps.slice(-6) }); }
+    return true;
+  }), { numRuns: newRuns, seed: Number(process.argv[3] || Date.now() % 100000) });
+  console.log(`\n${runs} random sessions, ${guestRuns} guest sessions and ${newRuns} new parties. Distinct problems: ${found.size}`);
   for (const [k, v] of found) console.log(`\n• ${v.example}\n  last steps: ${v.steps.join(" → ")}`);
 })();
