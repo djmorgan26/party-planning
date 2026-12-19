@@ -70,6 +70,8 @@ async function loadAll() {
   store.set("pp-me-next", null);
   rememberParty(S.event);
   document.title = S.event.name;
+  await loadPhoto();
+  applyLook(S.event.look);
 }
 
 /* ---------- Dates ---------- */
@@ -120,7 +122,8 @@ const I = {
   search: '<circle cx="11" cy="11" r="6.5"/><path d="m20 20-4.2-4.2"/>',
   check: '<path d="m5 12.5 4.2 4.2L19 7"/>',
   balloon: '<ellipse cx="12" cy="9" rx="5.5" ry="6.5"/><path d="m12 15.5-1.2 1.6h2.4zM12 17.1c0 1.8-1.6 2.3-.8 3.9"/>',
-  plus: '<path d="M12 5v14M5 12h14"/>'
+  plus: '<path d="M12 5v14M5 12h14"/>',
+  brush: '<path d="M14.5 4.5 19.5 9.5 11 18l-5-5z"/><path d="M6 13c-2 0-3 1.5-3 3.2 0 1.6-.6 2.6-1 3.3 2.8.4 6.5-.3 7-3.5"/><path d="m16.5 2.5 5 5"/>'
 };
 const svg = (p, w = 2) => `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="${w}" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${p}</svg>`;
 const chev = `<span class="chev">${svg(I.chev, 2.4).replace("<svg", '<svg width="14" height="14"')}</span>`;
@@ -203,11 +206,11 @@ function home() {
     </div>
   </section>${mapCard()}${lookCard()}`;
   const stats = `<div class="stats">
-    <a class="stat" href="#guests" style="color:inherit;text-decoration:none"><b>${yes}</b><span>coming</span><div class="meter"><i style="width:${yes / g.length * 100}%;background:var(--sage)"></i><i style="width:${no / g.length * 100}%;background:#D9CDD1"></i></div></a>
+    <a class="stat" href="#guests" style="color:inherit;text-decoration:none"><b>${yes}</b><span>coming</span><div class="meter"><i style="width:${yes / g.length * 100}%;background:var(--sage)"></i><i style="width:${no / g.length * 100}%;background:color-mix(in srgb,var(--mute) 30%,var(--sep))"></i></div></a>
     <a class="stat" href="#checklist" style="color:inherit;text-decoration:none"><b>${done}/${its.length}</b><span>done</span><div class="meter"><i style="width:${pct * 100}%;background:var(--rose)"></i></div></a>
     <a class="stat" href="#budget" style="color:inherit;text-decoration:none"><b>${money(spent)}</b><span>spent so far</span></a>
   </div>`;
-  return page(me ? `Hi, ${me}` : "Party Planner", hero + stats + `<div class="cols"><div>` +
+  return page(me ? `Hi, ${me}` : "Party Planner", banner(photo.src) + hero + stats + `<div class="cols"><div>` +
     group("Up next", up.length ? up.map(i => itemCell(i, { store: false })).join("") : emptyCell(D ? "Nothing dated is left" : "No date yet", D ? "Everything with a deadline is done." : "Add the party date to see what's due when.")) +
     `</div><div>` + (me ? group("Your list", mine.length ? mine.slice(0, 6).map(i => itemCell(i, { store: false })).join("") : emptyCell("Nothing on your list", "Claim something below or on the checklist."), mine.length > 6 ? `<a href="#checklist" data-act="mine">See all ${mine.length}</a>` : "") : "") +
     group("Still needs someone", (open.map(i => itemCell(i, { store: false })).join("") + helpActs.map(a => `<li class="cell"><div class="main"><span class="t">Help with ${esc(a.title)}</span><span class="s"><span>${esc(a.timing || "")}</span></span></div>${me ? `<button class="claim" data-act="help" data-id="${a.id}">I'll help</button>` : ""}</li>`).join("")) || emptyCell("Everything's covered", "Every item to bring has an owner."), openCount() ? `<a class="footlink" href="#claim">See all ${openCount()} that need someone</a>` : "") +
@@ -435,7 +438,7 @@ function more() {
   const btn = (act, icon, color, t, v = "") => `<li><button class="cell tap indent" data-act="${act}"><span class="icon" style="background:${color}">${svg(icon)}</span><span class="main"><span class="t">${t}</span></span>${v ? `<span class="v">${esc(v)}</span>` : ""}${chev}</button></li>`;
   return page("More",
     group("", row("#menu", I.menu, "#E88AA0", "Menu", S.menu.length) + row("#activities", I.flower, "#B99BD8", "Activities", S.acts.length) + row("#ideas", I.photo, "#F0A86E", "Ideas and Pinterest", S.insp.length || "") + row("#budget", I.wallet, "#8FB08A", "Budget")) +
-    group("", btn("details", I.cal, "#E0607E", "Event details") + btn("share", I.share, "#7AA7E0", "Share with helpers", S.event.code) + btn("guestlink", I.guests, "#8FB08A", "Guest RSVP link", S.event.guest_code || "") + btn("whoami", I.person, "#A09398", "You're using this as", me || "Not set")) +
+    group("", btn("details", I.cal, "var(--rose)", "Event details") + btn("style", I.brush, "#C9A0DC", "Colors and style", lookName(cleanLook(S.event.look))) + btn("share", I.share, "#7AA7E0", "Share with helpers", S.event.code) + btn("guestlink", I.guests, "#8FB08A", "Guest RSVP link", S.event.guest_code || "") + btn("whoami", I.person, "#A09398", "You're using this as", me || "Not set")) +
     group("Parties", btn("parties", I.balloon, "#F2A5B5", "Your parties", String(parties().length)) + btn("newparty", I.plus, "#C9A0DC", "New party"), "Each party has its own link and code. Parties you open on this device are saved in Your parties.")
   );
 }
@@ -709,6 +712,160 @@ function budget() {
 
 const VIEWS = { home, checklist, guests, more, menu, activities, ideas, budget, claim };
 
+/* ---------- Colors and style: each party's own look for the app ---------- */
+// Saved per party in events.look as { preset, accent, bg, font, photo }. "photo" is only a stamp of when the
+// header photo changed; the photo itself is a small JPEG in look_photos, fetched again only when the stamp changes.
+const LOOKS = [
+  ["blush", "Blush", "#E0607E", "#F7F1F2", "rounded"], ["lavender", "Lavender", "#9B7BD4", "#F4F1F8", "rounded"],
+  ["sky", "Sky blue", "#4F8FD0", "#EFF4F9", "rounded"], ["sage", "Sage", "#7FA37A", "#F2F5EF", "rounded"],
+  ["butter", "Butter", "#E2B33C", "#FAF6EA", "rounded"], ["peach", "Peach", "#E98A63", "#FBF3EF", "rounded"],
+  ["champagne", "Champagne", "#B8946A", "#F7F3EE", "serif"], ["navy", "Navy", "#3E5C8A", "#F2F4F7", "serif"]
+];
+const FONTS = [["rounded", "Rounded"], ["serif", "Elegant"], ["clean", "Simple"]];
+const FONT_CSS = { rounded: 'ui-rounded,"SF Pro Rounded",Nunito,system-ui,sans-serif', serif: '"Iowan Old Style","Palatino Linotype",Palatino,Georgia,ui-serif,serif', clean: '-apple-system,BlinkMacSystemFont,"SF Pro Display",system-ui,"Segoe UI",Roboto,sans-serif' };
+const HEX = /^#[0-9a-f]{6}$/i;
+const PHOTO = /^data:image\/jpeg;base64,[A-Za-z0-9+/=]+$/;
+const hexRgb = h => [1, 3, 5].map(i => parseInt(h.slice(i, i + 2), 16));
+const rgbHex = c => "#" + c.map(v => Math.round(Math.max(0, Math.min(255, v))).toString(16).padStart(2, "0")).join("").toUpperCase();
+const mixHex = (a, b, t) => { const x = hexRgb(a), y = hexRgb(b); return rgbHex(x.map((v, i) => v + (y[i] - v) * t)); };
+const lum = h => { const [r, g, b] = hexRgb(h).map(v => { v /= 255; return v <= .03928 ? v / 12.92 : ((v + .055) / 1.055) ** 2.4; }); return .2126 * r + .7152 * g + .0722 * b; };
+const contrast = (a, b) => { const x = lum(a), y = lum(b); return (Math.max(x, y) + .05) / (Math.min(x, y) + .05); };
+// Darken a color just until it reads against every background given (text on white, white on buttons).
+function darkenTo(h, against, ratio) { let c = h; for (let i = 0; i < 40 && against.some(x => contrast(c, x) < ratio); i++) c = mixHex(c, "#1D1A1C", .07); return c; }
+const lookName = l => { const p = LOOKS.find(x => x[0] === l.preset); return p ? p[1] : "Your own colors"; };
+// Anyone with the party link can write events.look, so every value is checked before it reaches the page.
+function cleanLook(l) {
+  l = l && typeof l === "object" ? l : {};
+  const p = LOOKS.find(x => x[0] === l.preset) || (HEX.test(l.accent) ? null : LOOKS[0]);
+  return {
+    preset: p ? p[0] : null,
+    accent: HEX.test(l.accent) ? l.accent.toUpperCase() : p[2],
+    bg: HEX.test(l.bg) ? l.bg.toUpperCase() : p ? p[3] : mixHex(l.accent, "#FFFFFF", .92),
+    font: FONT_CSS[l.font] ? l.font : p ? p[4] : "rounded",
+    photo: typeof l.photo === "string" && l.photo ? l.photo.slice(0, 40) : null
+  };
+}
+const isDefaultLook = l => l.preset === "blush" && l.accent === LOOKS[0][2] && l.bg === LOOKS[0][3] && l.font === "rounded";
+function lookTokens(l) {
+  let bg = l.bg; for (let i = 0; i < 20 && lum(bg) < .8; i++) bg = mixHex(bg, "#FFFFFF", .2);  // the app stays light
+  const a = l.accent, mute = darkenTo(mixHex("#8C8589", a, .12), ["#FFFFFF"], 3.5), [mr, mg, mb] = hexRgb(mute), [br, bgG, bb] = hexRgb(bg);
+  return {
+    "--rose": darkenTo(a, ["#FFFFFF"], 2.6), "--rose-ink": darkenTo(a, ["#FFFFFF", bg], 4.5), "--petal": mixHex(a, "#FFFFFF", .84),
+    "--bg": bg, "--sep": mixHex(mixHex(bg, "#000000", .06), a, .06), "--mute": mute, "--ink": mixHex("#1D1A1C", a, .05),
+    "--bar": `rgba(${br},${bgG},${bb},.82)`, "--fill": `rgba(${mr},${mg},${mb},.12)`, "--round": FONT_CSS[l.font]
+  };
+}
+const TOKEN_KEYS = Object.keys(lookTokens(cleanLook(null)));
+function applyLook(raw) {
+  const l = cleanLook(raw), root = document.documentElement.style;
+  const t = raw && !isDefaultLook(l) ? lookTokens(l) : null;
+  for (const k of TOKEN_KEYS) root.removeProperty(k);
+  if (t) for (const [k, v] of Object.entries(t)) root.setProperty(k, v);
+  const meta = document.querySelector('meta[name="theme-color"]'); if (meta) meta.content = t ? t["--bg"] : LOOKS[0][3];
+}
+// The header photo, shown on Home and on the guest page.
+let photo = { at: null, src: null };
+async function loadPhoto() {
+  const at = cleanLook(S.event.look).photo;
+  if (!at) { photo = { at: null, src: null }; return; }
+  if (at === photo.at) return;
+  const { data, error } = await db.from("look_photos").select("photo").maybeSingle();
+  if (!error) photo = { at, src: data && PHOTO.test(data.photo || "") ? data.photo : null };
+}
+const banner = src => src && PHOTO.test(src) ? `<div class="banner"><img src="${src}" alt=""></div>` : "";
+
+// Pull a handful of distinct, colorful colors out of an image drawn on a small canvas.
+function photoColors(ctx, w, h) {
+  const d = ctx.getImageData(0, 0, w, h).data, bins = new Map();
+  for (let i = 0; i < d.length; i += 4) {
+    if (d[i + 3] < 200) continue;
+    const r = d[i], g = d[i + 1], b = d[i + 2], mx = Math.max(r, g, b), mn = Math.min(r, g, b), l = (mx + mn) / 510, sat = mx ? (mx - mn) / mx : 0;
+    if (l > .93 || l < .12) continue;
+    const k = (r >> 5) << 6 | (g >> 5) << 3 | (b >> 5), e = bins.get(k) || { n: 0, r: 0, g: 0, b: 0, score: 0 };
+    e.n++; e.r += r; e.g += g; e.b += b; e.score += .25 + sat; bins.set(k, e);
+  }
+  const out = [];
+  for (const e of [...bins.values()].sort((x, y) => y.score - x.score)) {
+    const c = [e.r / e.n, e.g / e.n, e.b / e.n];
+    if (out.every(o => Math.hypot(...o.map((v, i) => v - c[i])) > 60)) out.push(c);
+    if (out.length === 6) break;
+  }
+  const hex = out.map(rgbHex), vivid = c => { const [r, g, b] = hexRgb(c), mx = Math.max(r, g, b); return mx ? (mx - Math.min(r, g, b)) / mx : 0; };
+  return hex.sort((a, b) => (vivid(b) > .25) - (vivid(a) > .25));  // colorful ones first, keeping popularity order within each
+}
+async function readPhoto(file) {
+  const url = URL.createObjectURL(file);
+  try {
+    const img = await new Promise((ok, no) => { const i = new Image(); i.onload = () => ok(i); i.onerror = no; i.src = url; });
+    const draw = (w, q) => { const c = document.createElement("canvas"); c.width = w; c.height = Math.max(1, Math.round(img.naturalHeight * w / img.naturalWidth)); const x = c.getContext("2d"); x.drawImage(img, 0, 0, c.width, c.height); return [c, x, q]; };
+    const [sc, sx] = draw(64);
+    const colors = photoColors(sx, sc.width, sc.height);
+    let src = "";
+    for (const [w, q] of [[1000, .74], [800, .68], [600, .6], [420, .55]]) { const [c] = draw(Math.min(w, img.naturalWidth)); src = c.toDataURL("image/jpeg", q); if (src.length <= 280000) break; }
+    return { src: PHOTO.test(src) && src.length <= 280000 ? src : null, colors };
+  } finally { URL.revokeObjectURL(url); }
+}
+
+let styleDraft = null;
+function styleSheet() {
+  const saved = cleanLook(S.event.look);
+  styleDraft = { ...saved, photoSrc: photo.src, photoNew: false, colors: [] };
+  openSheet("Colors and style",
+    `<p class="lede" style="margin:4px 4px 14px">Change how this party's planner and RSVP page look for everyone. It doesn't change anything else.</p>` +
+    `<section class="group"><h2>Pick a look</h2><div class="swatches">${LOOKS.map(([k, n, a, bg]) => `<button type="button" class="swatch" data-act="stylepick" data-v="${k}" aria-pressed="false"><span class="sw" style="background:${bg}"><i style="background:${a}"></i></span><span>${n}</span></button>`).join("")}</div></section>` +
+    `<section class="group"><h2>Your own colors</h2><div class="cells">
+      <div class="field"><label for="f-accent">Main color</label><input type="color" id="f-accent" name="accent" class="colorpick"></div>
+      <div class="field"><label for="f-bg">Background</label><input type="color" id="f-bg" name="bg" class="colorpick"></div></div>
+      <p class="foot">Light backgrounds work best. Very dark ones are lightened so everything stays easy to read.</p></section>` +
+    `<section class="group"><h2>Headings</h2><div class="seg" role="group" aria-label="Heading style">${FONTS.map(([k, n]) => `<button type="button" data-act="stylefont" data-v="${k}" aria-pressed="false" style="font-family:${esc(FONT_CSS[k])}">${n}</button>`).join("")}</div></section>` +
+    `<section class="group"><h2>From a photo</h2><div class="cells" id="stylephoto"></div><p class="foot">Pick a photo of the invitation, the decorations or anything in the party's colors, and the app takes its colors from it.</p></section>` +
+    `<div class="options"><button type="button" class="btn plain" data-act="stylereset">Go back to the original look</button></div>`,
+    {
+      onDone: async () => {
+        const d = styleDraft, was = cleanLook(S.event.look);
+        const next = { preset: d.preset, accent: d.accent, bg: d.bg, font: d.font, photo: was.photo }, said = [];
+        if (d.photoNew && d.photoSrc) {
+          const { error } = await db.from("look_photos").upsert({ event_id: S.event.id, photo: d.photoSrc });
+          if (error) { toast(FAIL); return false; }
+          next.photo = new Date().toISOString(); photo = { at: next.photo, src: d.photoSrc }; said.push(was.photo ? "changed the header photo" : "added a header photo");
+        } else if (!d.photoSrc && was.photo) {
+          const { error } = await db.from("look_photos").delete().eq("event_id", S.event.id);
+          if (error) { toast(FAIL); return false; }
+          next.photo = null; photo = { at: null, src: null }; said.push("removed the header photo");
+        }
+        const colorsChanged = next.accent !== was.accent || next.bg !== was.bg || next.preset !== was.preset;
+        if (colorsChanged) said.unshift(next.preset ? `changed the colors to ${lookName(next)}` : "changed the party colors");
+        if (next.font !== was.font) said.push(`set the headings to ${FONTS.find(f => f[0] === next.font)[1]}`);
+        if (!said.length && S.event.look) return true;
+        const ok = await updateEvent({ look: next });
+        if (ok) log(said.join(" and ") || `changed the colors to ${lookName(next)}`);
+        return ok;
+      }
+    });
+  styleShow();
+}
+function styleShow() {
+  const d = styleDraft; if (!d) return;
+  document.querySelectorAll("[data-act=stylepick]").forEach(b => b.setAttribute("aria-pressed", String(b.dataset.v === d.preset)));
+  document.querySelectorAll("[data-act=stylefont]").forEach(b => b.setAttribute("aria-pressed", String(b.dataset.v === d.font)));
+  const a = $("#f-accent"), bg = $("#f-bg");
+  if (a && a.value.toUpperCase() !== d.accent) a.value = d.accent.toLowerCase();
+  if (bg && bg.value.toUpperCase() !== d.bg) bg.value = d.bg.toLowerCase();
+  const box = $("#stylephoto");
+  if (box) box.innerHTML = (d.photoSrc ? `<div class="cell photorow"><img src="${PHOTO.test(d.photoSrc) ? d.photoSrc : ""}" alt="Header photo"><span class="main"><span class="t">Shown at the top of Home and the RSVP page</span></span><button type="button" class="navbtn" data-act="stylephotodel">Remove</button></div>` : "") +
+    (d.colors.length ? `<div class="cell"><span class="main"><span class="s" style="margin-bottom:6px">Colors in your photo. Tap one to use it.</span><span class="photocolors">${d.colors.map(c => `<button type="button" data-act="stylecolor" data-v="${c}" aria-pressed="${c === d.accent}" aria-label="Use ${c}" style="background:${c}"></button>`).join("")}</span></span></div>` : "") +
+    `<label class="cell tap pickphoto"><span class="main"><span class="t" style="color:var(--rose-ink)">${d.photoSrc ? "Choose a different photo" : "Choose a photo"}</span></span>${chev}<input type="file" id="f-photo" accept="image/*" hidden></label>`;
+  applyLook(d);
+}
+function styleSet(patch) { if (!styleDraft) return; Object.assign(styleDraft, patch); styleShow(); }
+async function stylePhoto(file) {
+  if (!file || !/^image\//.test(file.type || "")) { toast("Choose a photo"); return; }
+  let got = null; try { got = await readPhoto(file); } catch {}
+  if (!got || !got.src) { toast("Couldn't read that photo. Try another one."); return; }
+  const c = got.colors[0];
+  styleSet({ photoSrc: got.src, photoNew: true, colors: got.colors, ...(c ? { accent: c, bg: mixHex(c, "#FFFFFF", .91), preset: null } : {}) });
+}
+
 /* ---------- Sheets ---------- */
 let sheetSubmit = null;
 function openSheet(title, body, { onDone, doneLabel = "Done", del } = {}) {
@@ -720,7 +877,10 @@ function openSheet(title, body, { onDone, doneLabel = "Done", del } = {}) {
   const first = sh.querySelector("input:not([type=hidden]),select,textarea"); if (first && matchMedia("(hover:hover)").matches) first.focus();
 }
 let sheetDel = null;
-function closeSheet() { $("#sheet").hidden = true; $("#scrim").hidden = true; document.body.style.overflow = ""; sheetSubmit = sheetDel = null; }
+function closeSheet() {
+  $("#sheet").hidden = true; $("#scrim").hidden = true; document.body.style.overflow = ""; sheetSubmit = sheetDel = null;
+  if (styleDraft) { styleDraft = null; if (S.event) applyLook(S.event.look); }  // Cancel undoes the preview
+}
 $("#scrim").addEventListener("click", closeSheet);
 
 const fld = (label, name, val, attrs = "") => `<div class="field"><label for="f-${name}">${label}</label><input id="f-${name}" name="${name}" value="${esc(val ?? "")}" ${attrs}></div>`;
@@ -1008,7 +1168,8 @@ function lookSheet() {
   openSheet("Theme and dress code",
     `<section class="group"><div class="cells">${fld("Theme", "theme", e.theme, 'placeholder="Farmers market" maxlength="120" autocomplete="off"')}</div><p class="foot">The look, colors or idea for the party. Optional.</p></section>` +
     `<section class="group"><div class="cells">${fld("Dress code", "dress_code", e.dress_code, 'placeholder="Optional" maxlength="120" list="dresslist" autocomplete="off"')}<datalist id="dresslist">${DRESS.map(d => `<option value="${d}">`).join("")}</datalist></div></section>` +
-    `<div class="chips wrap dresschips">${DRESS.map(d => `<button type="button" data-act="dresspick" data-v="${d}" aria-pressed="${e.dress_code === d}">${d}</button>`).join("")}</div>`,
+    `<div class="chips wrap dresschips">${DRESS.map(d => `<button type="button" data-act="dresspick" data-v="${d}" aria-pressed="${e.dress_code === d}">${d}</button>`).join("")}</div>` +
+    `<button type="button" class="footlink" data-act="style">Change this app's colors to match</button>`,
     {
       onDone: async fd => {
         const theme = clean(String(fd.get("theme") || "").slice(0, 120)), dress_code = clean(String(fd.get("dress_code") || "").slice(0, 120));
@@ -1117,6 +1278,12 @@ document.addEventListener("click", async ev => {
     case "help": { if (!me) { whoSheet(true); break; } const a = find("acts", id); if (await update("acts", id, { helper: me })) { toast(`Thanks! You're helping with ${a.title}`); log(`is helping with ${a.title}`); } break; }
     case "item": itemSheet(find("items", id)); break;
     case "look": lookSheet(); break;
+    case "style": styleSheet(); break;
+    case "stylepick": { const p = LOOKS.find(x => x[0] === v); if (p) styleSet({ preset: p[0], accent: p[2], bg: p[3], font: p[4] }); break; }
+    case "stylefont": if (FONT_CSS[v]) styleSet({ font: v }); break;
+    case "stylecolor": if (HEX.test(v || "")) styleSet({ accent: v, bg: mixHex(v, "#FFFFFF", .91), preset: null }); break;
+    case "stylephotodel": styleSet({ photoSrc: null, photoNew: false, colors: [] }); break;
+    case "stylereset": { const p = LOOKS[0]; styleSet({ preset: p[0], accent: p[2], bg: p[3], font: p[4], photoSrc: null, photoNew: false, colors: [] }); break; }
     case "dresspick": { const f = $("#f-dress_code"); if (f) { f.value = f.value === v ? "" : v; document.querySelectorAll(".dresschips button").forEach(x => x.setAttribute("aria-pressed", String(x.dataset.v === f.value))); } break; }
     case "showextras": { $("#extras").hidden = false; b.remove(); $("#f-store")?.focus(); break; }
     case "additem": itemSheet(null); break;
@@ -1195,11 +1362,13 @@ document.addEventListener("change", ev => {
   if (t.id === "f-category") { $("#newcatrow").hidden = t.value !== "__new"; if (t.value === "__new") $("#f-newcat").focus(); }
   if (t.id === "f-when") setWhen();
   if (t.id === "f-due_date") updateWhenHint();
+  if (t.id === "f-photo") { stylePhoto(t.files && t.files[0]); t.value = ""; }
   if (t.id === "claimfor") { ui.claimFor = t.value; const b = $("#claimgo"); if (b) b.textContent = claimLabel(ui.pick.size, t.value); }
 });
 document.addEventListener("input", ev => {
   if (ev.target.id === "gq") { ui.gq = ev.target.value; const l = $("#glist"); if (l) l.innerHTML = guestCells(); }
   if (ev.target.id === "vq") runVenueSearch(ev.target.value);
+  if ((ev.target.id === "f-accent" || ev.target.id === "f-bg") && HEX.test(ev.target.value)) styleSet({ [ev.target.name]: ev.target.value.toUpperCase(), preset: null });
 });
 document.addEventListener("keydown", ev => {
   if (dview && !dview.hidden) { if (ev.key === "Escape") closeDesign(); return; }
@@ -1246,7 +1415,7 @@ function guestRender() {
   $("#tabbar").hidden = true;
   const D = guestDate(e), days = D ? Math.round((D - today()) / MS) : null;
   const look = [[palette, "Theme", e.theme], [shirt, "Dress code", e.dress_code]].filter(x => x[2]);
-  app.innerHTML = `<div class="page guestpage">
+  app.innerHTML = `<div class="page guestpage">${banner(e.photo)}
     <section class="hero ghero"><div>
       <div class="kind">${esc(e.kind || "Party")}${e.honoree ? ` for ${esc(e.honoree)}` : ""}</div>
       <h1>${esc(e.name)}</h1>
@@ -1312,7 +1481,7 @@ async function guestStart() {
   const { data, error } = await db.rpc("guest_party", { p_code: guestCode });
   if (error) return welcome("Couldn't load the invitation. Check your connection and refresh the page.", false);
   if (!data) return welcome("This RSVP link isn't working. Check the link in your invitation, or ask the person who sent it.", false);
-  G.party = data; document.title = `RSVP: ${data.name}`;
+  G.party = data; document.title = `RSVP: ${data.name}`; applyLook(data.look);
   try { const saved = JSON.parse(store.get(guestStoreKey()) || "null"); if (saved && saved.id && saved.name) { G.guest = saved; G.step = saved.rsvp ? "done" : "answer"; G.answer = saved.rsvp || ""; } } catch {}
   guestRender();
 }

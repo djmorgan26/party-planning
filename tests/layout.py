@@ -21,6 +21,8 @@ srv = http.server.ThreadingHTTPServer(("127.0.0.1", 0), handler)
 threading.Thread(target=srv.serve_forever, daemon=True).start()
 BASE = f"http://127.0.0.1:{srv.server_address[1]}"
 
+PHOTO = "data:image/jpeg;base64,/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAgGBgcGBQgHBwcJCQgKDBQNDAsLDBkSEw8UHRofHh0aHBwgJC4nICIsIxwcKDcpLDAxNDQ0Hyc5PTgyPC4zNDL/wAALCAABAAEBAREA/8QAFAABAAAAAAAAAAAAAAAAAAAACf/EABQQAQAAAAAAAAAAAAAAAAAAAAD/2gAIAQEAAD8AKp//2Q=="
+
 def seed(long):
     L = (lambda s: s + " " + "really long wording that keeps going" * 2) if long else (lambda s: s)
     return {
@@ -91,7 +93,7 @@ SHEETS = {"pinviewer": "[data-act=pin]", "none": None, "item": "[data-act=item]"
           "newparty": "[data-act=newparty]", "venue": "[data-act=venue]", "who": "[data-act=whoami]", "expense": "[data-act=addexp]",
           "designs": None, "designview": "[data-act=opendesign]", "designfail": None, "adddesign": "[data-act=adddesign]", "editdesign": "[data-act=design]",
           "designhelp": "[data-act=designhelp]", "calendar": "[data-act=addcal]", "maps": "[data-act=maps]", "addidea": "[data-act=addidea]", "nodesigns": None,
-          "guestlink": "[data-act=guestlink]", "claimpick": None, "guestfind": None, "guestresults": None, "guestanswer": None, "guestdone": None, "guestcal": None}
+          "guestlink": "[data-act=guestlink]", "style": "[data-act=style]", "styled": None, "claimpick": None, "guestfind": None, "guestresults": None, "guestanswer": None, "guestdone": None, "guestcal": None}
 GUEST_CASES = ("guestfind", "guestresults", "guestanswer", "guestdone", "guestcal")
 DESIGN_CASES = ("designs", "designview", "designfail", "adddesign", "editdesign", "designhelp", "addidea", "nodesigns")
 
@@ -109,6 +111,9 @@ def test_layout(width, view, sheet, long, named):
     page.route("**/*", router)
     data = seed(long)
     if sheet == "nodesigns": data["designs"] = []
+    if sheet in ("styled", "guestdone"):  # a party with its own colors, serif headings and a header photo
+        data["events"][0]["look"] = {"preset": None, "accent": "#2E8B8B", "bg": "#EEF6F6", "font": "serif", "photo": "2026-12-19T10:00:00Z"}
+        data["look_photos"] = [{"event_id": "e1", "photo": PHOTO}]
     page.add_init_script(FAKE + f"""
       const __f = makeFake({json.dumps(data)});
       window.supabase = {{ createClient: () => __f.client }};
@@ -148,7 +153,7 @@ def test_layout(width, view, sheet, long, named):
             page.wait_for_timeout(80)
         if sheet == "guestlink":
             page.evaluate("location.hash='guests'"); page.wait_for_timeout(80)
-        if sheet in ("details", "share", "newparty", "who"):
+        if sheet in ("details", "share", "newparty", "who", "style"):
             page.evaluate("location.hash='more'"); page.wait_for_timeout(80)
         if sheet == "pinviewer":
             page.evaluate("location.hash='ideas'"); page.wait_for_timeout(250)
