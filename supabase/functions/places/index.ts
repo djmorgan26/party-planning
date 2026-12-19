@@ -1,6 +1,5 @@
 // Helper endpoints for the Party Planner, all free tier.
 //   GET ?q=text[&lat=..&lon=..]  -> { places: [...] }   venue search (Geoapify; venues first, then addresses)
-//   GET ?map=lat,lng            -> PNG map with a pin  (Geoapify static map, cached for a week)
 //   GET ?expand=https://pin.it/… -> { url }            Pinterest short link expanded to the full board link
 //   GET ?board=https://www.pinterest.com/user/board/ -> { board, pins }  public board pins for the in-app feed
 //   GET ?canva=https://canva.link/… -> { url }     Canva short link expanded to the design link
@@ -70,28 +69,6 @@ async function photon(q: string, lat: string | null, lon: string | null): Promis
   const r = await fetch(u, { headers: { "User-Agent": UA, "Accept": "application/json" } });
   if (!r.ok) throw new Error("photon " + r.status);
   return ((await r.json()).features || []).map((f: any) => toPlace({ ...f.properties, lat: f.geometry.coordinates[1], lon: f.geometry.coordinates[0] }));
-}
-
-async function mapImage(spec: string): Promise<Response> {
-  const key = Deno.env.get("GEOAPIFY_KEY");
-  const [lat, lng] = spec.split(",").map(Number);
-  if (!key || !isFinite(lat) || !isFinite(lng) || Math.abs(lat) > 90 || Math.abs(lng) > 180) {
-    return new Response("no map", { status: 404, headers: cors });
-  }
-  const u = new URL("https://maps.geoapify.com/v1/staticmap");
-  u.searchParams.set("style", "positron");
-  u.searchParams.set("width", "640");
-  u.searchParams.set("height", "260");
-  u.searchParams.set("scaleFactor", "2");
-  u.searchParams.set("zoom", "15");
-  u.searchParams.set("center", `lonlat:${lng},${lat}`);
-  u.searchParams.set("marker", `lonlat:${lng},${lat};type:awesome;color:#e0607e;size:large`);
-  u.searchParams.set("apiKey", key);
-  const r = await fetch(u);
-  if (!r.ok) return new Response("map failed", { status: 502, headers: cors });
-  return new Response(r.body, {
-    headers: { ...cors, "Content-Type": r.headers.get("Content-Type") || "image/png", "Cache-Control": "public, max-age=604800, immutable" },
-  });
 }
 
 // Follow pin.it redirects (only to Pinterest hosts) and return a clean board URL.
@@ -219,8 +196,6 @@ Deno.serve(async (req) => {
   if (req.method === "OPTIONS") return new Response("ok", { headers: cors });
   if (req.method !== "GET") return json({ error: "Use GET" }, 405);
   const url = new URL(req.url);
-  const map = url.searchParams.get("map");
-  if (map) return mapImage(map);
   const expand = url.searchParams.get("expand");
   if (expand) return expandPin(expand);
   const board = url.searchParams.get("board");
