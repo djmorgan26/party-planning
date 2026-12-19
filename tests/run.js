@@ -137,6 +137,14 @@ const SAFE_LINK = /^https:\/\/[^\s"'<>]+$/i;
 
 // ---------- actions: [description, mutates?, fn] ----------
 const actions = fc.oneof(
+  fc.constantFrom("designs", "photos", "pins").map(v => ({ name: "Ideas shows " + v, check: "ideastab", tab: v, run: async t => { await go(t, "ideas"); return click(t, t.d.querySelector(`[data-act=ideastab][data-v=${v}]`)); } })),
+  fc.tuple(fc.constantFrom(["checklist", "item", "items"], ["guests", "guest", "guests"], ["budget", "exp", "expenses"], ["menu", "menuitem", "menu_items"], ["activities", "act", "activities"]), fc.nat(), fc.boolean()).map(([[view, act, table], i, undo]) => ({ name: `delete a ${act} ${i}${undo ? " then undo" : ""}`, mut: true, check: "undo", undo, table, run: async t => {
+    await go(t, view); if (!(await click(t, pick($$(t.d, `[data-act=${act}]`), i)))) return false;
+    const before = t.fake.db[table].map(r => r.id).sort().join(); t.undoBefore = before;
+    if (!(await click(t, t.d.querySelector("[data-act=sheetdel]")))) { await click(t, t.d.querySelector("[data-act=close]")); t.undoBefore = null; return false; }
+    if (undo) await click(t, t.d.querySelector("#toast [data-act=toastact]"));
+    return true;
+  } })),
   fc.constantFrom("home", "checklist", "guests", "more", "menu", "activities", "ideas", "budget").map(v => ({ name: "view " + v, run: t => go(t, v) })),
   fc.nat().map(i => ({ name: "tick item " + i, mut: true, run: async t => { await go(t, "checklist"); return click(t, pick($$(t.d, "[data-act=tick]"), i)); } })),
   fc.nat().map(i => ({ name: "claim " + i, mut: true, run: async t => { await go(t, "home"); return click(t, pick($$(t.d, "[data-act=claim]"), i)); } })),
@@ -448,6 +456,18 @@ async function runSequence(seq) {
         if (!t.d.getElementById("toast").textContent.trim()) p.push("adding photos showed no message");
       }
       t.beforePhotos = null;
+      if (a.check === "ideastab" && t.w.location.hash === "#ideas") {
+        const shown = $$(t.d, "#app [data-tab]").filter(n => !n.hidden).map(n => n.dataset.tab);
+        if (shown.length !== 1 || shown[0] !== a.tab) p.push(`chose ${a.tab} on Ideas but it shows ${shown.join(", ") || "nothing"}`);
+        const on = $$(t.d, "[data-act=ideastab][aria-pressed=true]").map(b => b.dataset.v);
+        if (on.join() !== a.tab) p.push(`the Ideas switch highlights ${on.join(", ") || "nothing"} instead of ${a.tab}`);
+      }
+      if (a.check === "undo" && t.undoBefore != null && !before.failArmed) {
+        const now = t.fake.db[a.table].map(r => r.id).sort().join();
+        if (a.undo && now !== t.undoBefore) p.push(`Undo didn't bring back the deleted row (${a.table})`);
+        if (!a.undo && now === t.undoBefore) p.push(`delete didn't remove the row (${a.table})`);
+        t.undoBefore = null;
+      }
       if (a.check === "maps") {
         const e = t.fake.db.events[0], opts = $$(t.d, "#sheet a.calopt");
         if (!e.venue && t.d.querySelector("#app [data-act=maps]")) p.push("maps button shown with no venue");

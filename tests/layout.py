@@ -72,7 +72,7 @@ CHECK = r"""
   const dv = document.querySelector("#dview:not([hidden])");
   if (dv) { const t = dv.querySelector(".dvtitle"); for (const b of dv.querySelectorAll(".vbtn, .dvopen")) if (overlap(t, b)) bad.push(`design title ${name(t)} overlaps ${name(b)}`);
     const f = dv.querySelector(".dvframe"); if (!f || r(f).height < 200) bad.push("full-screen design has no room for the design"); }
-  for (const c of document.querySelectorAll(".dcard")) { const f = c.querySelector(".dframe"); if (f && r(f).height < 150) bad.push("design card is too short to see the design"); }
+  for (const c of document.querySelectorAll(".dcard")) { const f = c.querySelector(".dframe"); if (f && c.offsetParent && r(f).height < 150) bad.push("design card is too short to see the design"); }
   const h = document.querySelector("#sheet:not([hidden]) header h2");
   if (h) for (const btn of document.querySelectorAll("#sheet header .navbtn")) if (overlap(h, btn)) bad.push(`panel title ${name(h)} overlaps ${name(btn)}`);
   if (W < 700) for (const el of document.querySelectorAll("#app [data-act], #sheet [data-act], #tabbar a, #viewer:not([hidden]) [data-act], #dview:not([hidden]) [data-act], #dview:not([hidden]) a")) {
@@ -101,7 +101,7 @@ SHEETS = {"pinviewer": "[data-act=pin]", "none": None, "item": "[data-act=item]"
           "designs": None, "designview": "[data-act=opendesign]", "designfail": None, "adddesign": "[data-act=adddesign]", "editdesign": "[data-act=design]",
           "designhelp": "[data-act=designhelp]", "calendar": "[data-act=addcal]", "maps": "[data-act=maps]", "addidea": "[data-act=addidea]", "nodesigns": None,
           "guestlink": "[data-act=guestlink]", "style": "[data-act=style]", "styled": None, "newstart": None, "newbasics": None, "newtheme": None, "newlook": None, "newchecklist": None, "newname": None, "claimpick": None, "guestfind": None, "guestresults": None, "guestanswer": None, "guestdone": None, "guestcal": None,
-          "photoviewer": "[data-act=photo]", "photoedit": "[data-act=photo]", "nophotos": None, "addphotos": "[data-act=addidea]"}
+          "photoviewer": "[data-act=photo]", "photoedit": "[data-act=photo]", "nophotos": None, "addphotos": "[data-act=addidea]", "ideasphotos": None, "ideaspins": None}
 NEW_CASES = ("newstart", "newbasics", "newtheme", "newlook", "newchecklist", "newname")
 GUEST_CASES = ("guestfind", "guestresults", "guestanswer", "guestdone", "guestcal")
 PHOTO_CASES = ("photoviewer", "photoedit", "nophotos", "addphotos")
@@ -192,8 +192,12 @@ def test_layout(width, view, sheet, long, named):
         page.wait_for_timeout(120)
     if sheet == "photoedit":
         page.evaluate("document.querySelector('#viewer [data-act=photoedit]')?.click()"); page.wait_for_timeout(120)
-    if sheet == "nophotos":
+    if sheet == "nophotos":  # the "Add your own photos" card lives on the Photos tab
         page.evaluate("location.hash='ideas'"); page.wait_for_timeout(250)
+        page.evaluate("document.querySelector('[data-act=ideastab][data-v=photos]')?.click()"); page.wait_for_timeout(250)
+    if sheet in ("ideasphotos", "ideaspins"):  # the Photos and Pinterest tabs on Ideas
+        page.evaluate("location.hash='ideas'"); page.wait_for_timeout(250)
+        page.evaluate(f"document.querySelector('[data-act=ideastab][data-v={ {'ideasphotos': 'photos', 'ideaspins': 'pins'}[sheet] }]')?.click()"); page.wait_for_timeout(250)
     if sheet == "claimpick":
         page.evaluate("location.hash='claim'"); page.wait_for_timeout(80)
         page.evaluate("document.querySelectorAll('[data-act=pick]').forEach((b, i) => i < 2 && b.click())"); page.wait_for_timeout(80)

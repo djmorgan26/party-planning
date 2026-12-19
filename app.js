@@ -108,7 +108,9 @@ function whenText(i) {
   if (!d) return label;
   const n = Math.round((d - today()) / MS);
   const rel = n < 0 ? "past due" : n === 0 ? "today" : n === 1 ? "tomorrow" : n <= 14 ? `in ${n} days` : "";
-  return `${label}${i.due_date ? "" : `, ${short(d)}`}${rel ? ` <span class="soon">${rel}</span>` : ""}`;
+  // "Early Jan" and its date say the same thing, so show just the date; "2 weeks before, Mar 7" keeps both
+  const text = i.due_date ? label : /^(Early|Mid|Late) /.test(i.timing) ? short(d) : `${label}, ${short(d)}`;
+  return `${text}${rel ? ` <span class="soon">${rel}</span>` : ""}`;
 }
 function fmtTime(t) { if (!t) return ""; const [h, m] = t.split(":").map(Number); return new Date(2000, 0, 1, h, m).toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit" }).replace(/\s/g, "\u00a0"); }
 
@@ -157,7 +159,8 @@ function render() {
   if (newFlow) return onboardRender();
   const r = route(), tab = SUB[r] || r;
   $("#tabbar").hidden = false;
-  $("#tabbar").innerHTML = TABS.map(t => `<a href="#${t[0]}" class="${t[3] ? "wide" : ""}${t[0] === SUB[r] ? " sub-current" : ""}"${t[0] === r ? ' aria-current="page"' : ""}>${svg(t[2], 1.8)}${t[1]}</a>`).join("");
+  // On a computer the sidebar names the party you're in; tapping it switches parties (hidden on phones)
+  $("#tabbar").innerHTML = `<button type="button" class="sidehead" data-act="parties" aria-label="Switch party, now ${esc(S.event.name)}"><b>Party Planner</b><span><em>${esc(S.event.name)}</em>${svg('<path d="m7 10 5 5 5-5"/>', 2.2)}</span></button>` + TABS.map(t => `<a href="#${t[0]}" class="${t[3] ? "wide" : ""}${t[0] === SUB[r] ? " sub-current" : ""}"${t[0] === r ? ' aria-current="page"' : ""}>${svg(t[2], 1.8)}${t[1]}</a>`).join("");
   swapKeepingDesigns(VIEWS[r]());
   watchDesigns();
   onScroll();
@@ -440,13 +443,16 @@ function guestCells() {
   if (ui.gseg === "no") g = g.filter(x => x.rsvp === "No");
   return g.map(x => {
     const p = x.rsvp === "Yes" ? ["yes", "Coming"] : x.rsvp === "No" ? ["no", "Can't come"] : ["wait", "No reply"];
-    return `<li><button class="cell tap" data-act="guest" data-id="${x.id}"><span class="main"><span class="t">${esc(x.first_name)} ${esc(x.last_name || "")}</span><span class="s">${x.likely ? `<span>Likely: ${esc(x.likely.toLowerCase())}</span>` : ""}${x.notes ? `<span>${esc(x.notes)}</span>` : ""}${x.guest_note ? `<span class="gnote">“${esc(x.guest_note)}”</span>` : ""}</span></span><span class="pill ${p[0]}">${p[1]}</span></button></li>`;
+    return `<li><button class="cell tap" data-act="guest" data-id="${x.id}"><span class="main"><span class="t">${esc(x.first_name)} ${esc(x.last_name || "")}</span><span class="s">${x.likely && !x.rsvp ? `<span>${LIKELY[x.likely] || ""}</span>` : ""}${x.notes ? `<span>${esc(x.notes)}</span>` : ""}${x.guest_note ? `<span class="gnote">“${esc(x.guest_note)}”</span>` : ""}</span></span><span class="pill ${p[0]}">${p[1]}</span></button></li>`;
   }).join("") || emptyCell("No guests match", q ? "Try a different name." : "Nobody in this group yet.");
 }
+// The host's guess for someone who hasn't answered yet; once they reply, their answer is what counts.
+const LIKELY = { Yes: "Probably coming", Maybe: "Maybe", No: "Probably not" };
 function guests() {
-  const g = S.guests, yes = g.filter(x => x.rsvp === "Yes").length, no = g.filter(x => x.rsvp === "No").length, likely = g.filter(x => x.likely === "Yes").length;
+  const g = S.guests, yes = g.filter(x => x.rsvp === "Yes").length, no = g.filter(x => x.rsvp === "No").length;
+  const expect = yes + g.filter(x => !x.rsvp && x.likely === "Yes").length;  // everyone coming, plus those who haven't answered but probably will come
   return page("Guests", `
-    <p class="lede">${g.length} invited, ${yes} coming, ${no} can't.${likely ? ` About ${likely} likely to come.` : ""}</p>
+    <p class="lede">${g.length} invited, ${yes} coming, ${no} can't.${expect > yes ? ` Expect about ${expect}.` : ""}</p>
     ${group("", `<li><button class="cell tap indent" data-act="guestlink"><span class="icon" style="background:#7AA7E0">${svg(I.share)}</span><span class="main"><span class="t">Guest RSVP link</span><span class="s"><span>Guests find their name and answer themselves</span></span></span>${chev}</button></li>`)}
     <div class="seg" role="group" aria-label="Show">${[["all", "All"], ["wait", "No reply"], ["yes", "Coming"], ["no", "Can't"]].map(s => `<button data-act="gseg" data-v="${s[0]}" aria-pressed="${ui.gseg === s[0]}">${s[1]}</button>`).join("")}</div>
     <label class="search">${svg(I.search).replace("<svg", '<svg width="18" height="18"')}<input id="gq" type="search" placeholder="Search" value="${esc(ui.gq)}" autocomplete="off" aria-label="Search guests"></label>
@@ -459,7 +465,7 @@ function more() {
   const btn = (act, icon, color, t, v = "") => `<li><button class="cell tap indent" data-act="${act}"><span class="icon" style="background:${color}">${svg(icon)}</span><span class="main"><span class="t">${t}</span></span>${v ? `<span class="v">${esc(v)}</span>` : ""}${chev}</button></li>`;
   return page("More",
     group("", row("#menu", I.menu, "#E88AA0", "Menu", S.menu.length) + row("#activities", I.flower, "#B99BD8", "Activities", S.acts.length) + row("#ideas", I.photo, "#F0A86E", "Ideas and Pinterest", S.insp.length || "") + row("#budget", I.wallet, "#8FB08A", "Budget")) +
-    group("", btn("details", I.cal, "var(--rose)", "Event details") + btn("style", I.brush, "#C9A0DC", "Colors and style", lookName(cleanLook(S.event.look))) + btn("share", I.share, "#7AA7E0", "Share with helpers", S.event.code) + btn("guestlink", I.guests, "#8FB08A", "Guest RSVP link", S.event.guest_code || "") + btn("whoami", I.person, "#A09398", "You're using this as", me || "Not set")) +
+    group("", btn("details", I.cal, "var(--rose)", "Event details") + btn("style", I.brush, "#C9A0DC", "Colors", lookName(cleanLook(S.event.look))) + btn("share", I.share, "#7AA7E0", "Share with helpers", S.event.code) + btn("guestlink", I.guests, "#8FB08A", "Guest RSVP link", S.event.guest_code || "") + btn("whoami", I.person, "#A09398", "You're using this as", me || "Not set")) +
     group("Parties", btn("parties", I.balloon, "#F2A5B5", "Your parties", String(parties().length)) + btn("newparty", I.plus, "#C9A0DC", "New party"), "Each party has its own link and code. Parties you open on this device are saved in Your parties.")
   );
 }
@@ -468,7 +474,7 @@ function menu() {
   const secs = []; S.menu.forEach(m => { let s = secs.find(x => x.k === m.section); if (!s) secs.push(s = { k: m.section, l: [] }); s.l.push(m); });
   return page("Menu", secs.length ? secs.map(s => {
     const tot = s.l.reduce((a, m) => a + (m.price_cents || 0), 0);
-    return group(esc(s.k), s.l.map(m => `<li><button class="cell tap" data-act="menuitem" data-id="${m.id}"><span class="main"><span class="t">${esc(m.name)}</span>${m.servings || m.notes ? `<span class="s">${m.servings ? `<span>Serves ${esc(m.servings)}</span>` : ""}${m.notes ? `<span>${esc(m.notes)}</span>` : ""}</span>` : ""}</span><span class="v">${m.price_cents != null ? money(m.price_cents) : m.qty != null ? "× " + Number(m.qty) : ""}</span></button></li>`).join(""), tot ? `${money(tot)} as listed` : "");
+    return group(esc(s.k), s.l.map(m => `<li><button class="cell tap" data-act="menuitem" data-id="${m.id}"><span class="main"><span class="t">${esc(m.name)}</span>${m.servings || m.notes ? `<span class="s">${m.servings ? `<span>Serves ${esc(m.servings)}</span>` : ""}${m.notes ? `<span>${esc(m.notes)}</span>` : ""}</span>` : ""}</span><span class="v">${m.price_cents != null ? money(m.price_cents) : m.qty != null ? "× " + Number(m.qty) : ""}</span></button></li>`).join(""), tot ? `${money(tot)} total` : "");
   }).join("") : group("", emptyCell("No menu yet", "Tap + to add food and drinks.")), { left: back, right: addBtn("addmenu") });
 }
 
@@ -562,8 +568,18 @@ function feedPins() {
 }
 const lovesOf = id => S.loves.filter(l => l.pin_id === id);
 const heart = filled => `<svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path d="M12 20.5s-7.5-4.6-9.3-9.2C1.4 7.8 3.6 4.5 7 4.5c2 0 3.5 1.1 5 3 1.5-1.9 3-3 5-3 3.4 0 5.6 3.3 4.3 6.8-1.8 4.6-9.3 9.2-9.3 9.2z" fill="${filled ? "currentColor" : "none"}" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/></svg>`;
+// Ideas shows one kind at a time: Designs, Photos or Pinterest. The others stay on the page, hidden,
+// so Canva frames keep their place when you switch back.
+const IDEA_TABS = [["designs", "Designs"], ["photos", "Photos"], ["pins", "Pinterest"]];
+function ideasTab() {
+  if (ui.ideas) return ui.ideas;
+  return S.designs.length ? "designs" : S.photos.length ? "photos" : S.insp.length ? "pins" : "designs";  // start on the first kind that has something
+}
+const ideasTabs = () => `<div class="seg" role="group" aria-label="Show">${IDEA_TABS.map(([v, l]) => `<button data-act="ideastab" data-v="${v}" aria-pressed="${ideasTab() === v}">${l}</button>`).join("")}</div>`;
+// Mark a section of Ideas with its tab, hidden unless it's the one showing
+const tabbed = (tab, html) => html.replace(/^\s*<(section|div)\b/, m => `${m} data-tab="${tab}"${ideasTab() === tab ? "" : " hidden"}`);
 function ideas() {
-  if (!S.insp.length) return page("Ideas", `<p class="lede">Your Canva designs, photos and Pinterest boards, right here in the app.</p>` + designsSection() + photosSection() + pinHelp(false), { left: back, right: addBtn("addidea") });
+  if (!S.insp.length) return page("Ideas", ideasTabs() + tabbed("pins", pinHelp(false)) + designsSection() + photosSection(), { left: back, right: addBtn("addidea") });
   S.insp.forEach(x => { if (isBoard(x.url)) loadBoard(x.url); });
   const pins = feedPins();
   const loading = S.insp.some(x => isBoard(x.url) && (!boards[x.url] || boards[x.url].status === "loading"));
@@ -574,8 +590,7 @@ function ideas() {
     const b = boards[x.url].board;
     return `<div class="boardhead">${b.avatar ? `<img src="${esc(b.avatar)}" alt="" width="36" height="36">` : ""}<div class="main"><b>${esc(x.caption || b.name)}</b><span>${esc(b.owner || "")}${b.owner ? ", " : ""}${b.count} pins</span></div><a class="navbtn" href="${esc(b.url)}" target="_blank" rel="noopener">Pinterest</a><button class="navbtn" data-act="insp" data-id="${x.id}" aria-label="Edit ${esc(x.caption || b.name)}">Edit</button></div>`;
   }).join("");
-  return page("Ideas", `
-    ${designsSection()}${photosSection()}<h2 class="sechead">Pinterest</h2>
+  return page("Ideas", ideasTabs() + designsSection() + photosSection() + tabbed("pins", `<div>
     ${heads}
     <div class="chips" role="group" aria-label="Show">${chips.map(c => `<button data-act="pinfilter" data-v="${esc(c[0])}" aria-pressed="${ui.pins === c[0]}">${esc(c[1])}</button>`).join("")}</div>
     ${pins.length ? `<div class="masonry">${pins.map((p, i) => {
@@ -586,7 +601,7 @@ function ideas() {
       : loading ? `<div class="masonry">${Array.from({ length: 8 }, (_, i) => `<div class="pin skel" style="aspect-ratio:3/${3 + (i % 3)}"></div>`).join("")}</div>`
       : group("", emptyCell(ui.pins === "loved" ? "No loved pins yet" : "No pins to show", ui.pins === "loved" ? "Tap the heart on a pin to save it here for everyone." : "Check the board link, or try again in a moment."))}
     ${failed.map(x => group("", `<li><button class="cell tap" data-act="insp" data-id="${x.id}"><span class="main"><span class="t">${esc(x.caption || "Link")}</span><span class="s"><span>${isBoard(x.url) ? "Couldn't load this board's pins right now" : "This link isn't a Pinterest board, so it can't show here"}</span></span></span>${chev}</button></li>`)).join("")}
-    ${pinHelp(true)}`, { left: back, right: addBtn("addidea") });
+    ${pinHelp(true)}</div>`), { left: back, right: addBtn("addidea") });
 }
 
 /* Full-screen viewer with swipe, for Pinterest pins and for the party's own photos */
@@ -652,6 +667,7 @@ function shrinkPhoto(file) {
   }));
 }
 async function addPhotos(files) {
+  ui.ideas = "photos";  // show the photos as they arrive
   files = [...(files || [])].filter(f => /^image\//.test(f.type || ""));
   if (!files.length) { toast("Choose a photo"); return; }
   if (files.length > PHOTO_MAX) { toast(`Add up to ${PHOTO_MAX} photos at a time`); files = files.slice(0, PHOTO_MAX); }
@@ -672,11 +688,12 @@ async function addPhotos(files) {
   else toast(added === 1 ? "Photo added" : `${added} photos added`);
 }
 const photoPick = (cls, label) => `<label class="${cls}">${label}<input type="file" class="photopick" accept="image/*" multiple hidden></label>`;
-function photosSection() {
+function photosSection() { return tabbed("photos", photosHtml()); }
+function photosHtml() {
   if (!S.photos.length) return `<section class="pinhelp" id="photos">
     <div class="pinhead"><span class="pinlogo plogo" aria-hidden="true">${svg(I.photo, 2)}</span><div><h2>Add your own photos</h2><p>Screenshots, ideas you've saved or pictures of the real thing. Everyone helping with the party can see them.</p></div></div>
     ${photoPick("btn", "Add photos")}</section>`;
-  return `<section class="photos" id="photos"><h2 class="sechead">Photos</h2><div class="masonry">${S.photos.map((p, i) =>
+  return `<section class="photos" id="photos"><div class="masonry">${S.photos.map((p, i) =>
     `<div class="pin"><button class="pinimg" data-act="photo" data-v="${i}" aria-label="Open photo ${i + 1}${p.caption ? ": " + esc(p.caption.slice(0, 60)) : ""}">${thumbs[p.id] ? `<img src="${thumbs[p.id]}" alt="" loading="lazy">` : `<span class="pskel"></span>`}</button>${p.caption ? `<span class="pcap">${esc(p.caption)}</span>` : ""}</div>`).join("")}</div>
     ${photoPick("btn plain padd", "Add photos")}</section>`;
 }
@@ -752,11 +769,12 @@ async function canvaEmbed(raw) {
 }
 const expandIcon = svg('<path d="M14 4h6v6M10 20H4v-6M20 4l-7 7M4 20l7-7"/>', 2.2).replace("<svg", '<svg width="16" height="16"');
 const designSig = () => S.designs.map(d => d.id + " " + d.url + " " + d.title).join("|");
-function designsSection() {
+function designsSection() { return tabbed("designs", designsHtml()); }
+function designsHtml() {
   const btns = `<div class="pinbtns dbtns"><button type="button" class="btn plain" data-act="designhelp">How it works</button><button type="button" class="btn" data-act="adddesign">Add a Canva design</button></div>`;
   if (!S.designs.length) return `<section class="pinhelp" id="designs" data-sig="">
     <div class="pinhead"><span class="pinlogo dlogo" aria-hidden="true">C</span><div><h2>Show your Canva designs</h2><p>Invitations, signs and menus you make in Canva can show here, so every helper sees the latest version. They're view only: nobody can change them from here.</p></div></div>${btns}</section>`;
-  return `<section class="designs" id="designs" data-sig="${esc(designSig())}"><h2 class="sechead">Designs</h2><div class="dgrid">${S.designs.map(d => `<article class="dcard">
+  return `<section class="designs" id="designs" data-sig="${esc(designSig())}"><div class="dgrid">${S.designs.map(d => `<article class="dcard">
     <div class="dframe"><iframe src="${esc(CANVA_EMBED.test(d.url) ? d.url : "about:blank")}" title="${esc(d.title)}" loading="lazy" allowfullscreen allow="fullscreen" referrerpolicy="strict-origin-when-cross-origin"></iframe>
       <div class="dfail" hidden><b>This design isn't showing</b><span>It may not be public in Canva yet, or its embed link was deleted.</span><button type="button" class="btn plain" data-act="designhelp">See how to fix it</button></div></div>
     <div class="dfoot"><button type="button" class="dname" data-act="opendesign" data-id="${d.id}" aria-label="Open ${esc(d.title)} full screen"><span>${esc(d.title)}</span>${expandIcon}</button><button type="button" class="navbtn" data-act="design" data-id="${d.id}" aria-label="Edit ${esc(d.title)}">Edit</button></div></article>`).join("")}</div>${btns}</section>`;
@@ -769,6 +787,7 @@ function swapKeepingDesigns(html) {
     const tpl = document.createElement("div"); tpl.innerHTML = html;
     const neu = tpl.querySelector(".page > #designs.designs"), oldPage = old.parentNode, newPage = neu && neu.parentNode;
     if (neu && neu.dataset.sig === old.dataset.sig && tpl.children.length === 1) {
+      old.hidden = neu.hidden;  // the Designs tab may have been switched
       [...oldPage.childNodes].forEach(n => { if (n !== old) n.remove(); });
       let before = true;
       [...newPage.childNodes].forEach(n => { if (n === neu) before = false; else if (before) oldPage.insertBefore(n, old); else oldPage.appendChild(n); });
@@ -822,9 +841,9 @@ function budget() {
       <div><div class="kind">Spent so far</div><h2 style="font-size:34px">${money(spent)}</h2>
       ${b ? `<p>${spent <= b ? `${money(b - spent)} left of ${money(b)}` : `${money(spent - b)} over the ${money(b)} budget`}</p><div class="meter" style="height:8px"><i style="width:${Math.min(spent / b, 1) * 100}%;background:${spent <= b ? "var(--sage)" : "var(--rose)"}"></i></div>` : `<button class="add-inline" data-act="details">Set a budget</button>`}</div>
     </section>
-    ${group("Who's paid", Object.keys(by).length ? Object.entries(by).map(([k, v]) => `<li class="cell"><span class="main"><span class="t">${esc(k)}</span></span><span class="v">${money(v)}</span></li>`).join("") : emptyCell("Nobody has logged anything", "Tap + when you buy something for the party."))}
     ${group("Expenses", (menuCost ? `<li><a class="cell tap" href="#menu" style="color:inherit;text-decoration:none"><span class="main"><span class="t">Catering on the menu</span><span class="s"><span>From menu prices</span></span></span><span class="v">${money(menuCost)}</span>${chev}</a></li>` : "") +
-      S.exp.map(e => `<li><button class="cell tap" data-act="exp" data-id="${e.id}"><span class="main"><span class="t">${esc(e.item)}</span><span class="s"><span>${esc(e.person || "")}</span></span></span><span class="v">${money(e.cost_cents)}</span></button></li>`).join("") || emptyCell("No expenses yet", "Tap + to log one."))}
+      S.exp.map(e => `<li><button class="cell tap" data-act="exp" data-id="${e.id}"><span class="main"><span class="t">${esc(e.item)}</span><span class="s"><span>${esc(e.person || "")}</span></span></span><span class="v">${money(e.cost_cents)}</span></button></li>`).join("") || emptyCell("No expenses yet", "Tap + when you buy something for the party."))}
+    ${S.exp.length ? group("Who's paid", Object.entries(by).map(([k, v]) => `<li class="cell"><span class="main"><span class="t">${esc(k)}</span></span><span class="v">${money(v)}</span></li>`).join(""), "Logged expenses only, not menu prices.") : ""}
   `, { left: back, right: addBtn("addexp") });
 }
 
@@ -1018,13 +1037,13 @@ function openSheet(title, body, { onDone, doneLabel = "Done", del } = {}) {
   const sh = $("#sheet");
   sh.innerHTML = `<div class="grab"></div><form id="sheetForm" novalidate><header><button type="button" class="navbtn" data-act="close">Cancel</button><h2 id="sheetTitle">${esc(title)}</h2>${onDone ? `<button class="navbtn done" type="submit">${doneLabel}</button>` : "<span></span>"}</header>${body}${del ? `<button type="button" class="btn danger" data-act="sheetdel" style="margin-top:8px">${esc(del.label)}</button>` : ""}</form>`;
   sh.hidden = false; $("#scrim").hidden = false; document.body.style.overflow = "hidden";
-  sheetSubmit = onDone || null; sheetDel = del?.run || null;
+  sheetSubmit = onDone || null; sheetDel = del?.run || null; sheetDelKey = del?.key || null;
   $("#sheetForm").onsubmit = async ev => { ev.preventDefault(); if (!sheetSubmit) return; clampForm(ev.target); const fd = new FormData(ev.target); const ok = await sheetSubmit(fd); if (ok !== false) closeSheet(); };
   const first = sh.querySelector("input:not([type=hidden]),select,textarea"); if (first && matchMedia("(hover:hover)").matches) first.focus();
 }
-let sheetDel = null;
+let sheetDel = null, sheetDelKey = null;
 function closeSheet() {
-  $("#sheet").hidden = true; $("#scrim").hidden = true; document.body.style.overflow = ""; sheetSubmit = sheetDel = null;
+  $("#sheet").hidden = true; $("#scrim").hidden = true; document.body.style.overflow = ""; sheetSubmit = sheetDel = sheetDelKey = null;
   if (styleDraft) { styleDraft = null; if (S.event) applyLook(S.event.look); }  // Cancel undoes the preview
 }
 $("#scrim").addEventListener("click", closeSheet);
@@ -1072,6 +1091,7 @@ async function insert(key, row) {
   const payload = { ...row, event_id: S.event.id }; if (key !== "exp") payload.sort = sort;
   const { data, error } = await db.from(TABLES[key]).insert(payload).select().single();
   if (error) { toast(FAIL); return false; }
+  if (key === "designs") ui.ideas = "designs"; if (key === "insp") ui.ideas = "pins";  // show what was just added
   S[key].push(data); render();
   if (key === "items") log(`added ${data.title}`);
   if (key === "exp") log(`logged ${money(data.cost_cents)} for ${data.item}`);
@@ -1086,9 +1106,21 @@ async function remove(key, id) {
   const [row] = S[key].splice(idx, 1); render();
   const { error } = await db.from(TABLES[key]).delete().eq("id", id);
   if (error) { S[key].splice(idx, 0, row); render(); toast("Couldn't delete. Try again."); return false; }
-  const label = row.title || row.name || row.item || row.caption || [row.first_name, row.last_name].filter(Boolean).join(" ");
+  const label = rowLabel(row);
   if (label) log(key === "guests" ? `removed ${label} from the guest list` : key === "designs" ? `removed the design ${label}` : `deleted ${label}`);
-  return true;
+  return row;
+}
+const rowLabel = row => row.title || row.name || row.item || row.caption || [row.first_name, row.last_name].filter(Boolean).join(" ");
+// Undo a delete: put the same row back, with its own id, where it was.
+async function restore(key, row) {
+  const { data, error } = await db.from(TABLES[key]).insert(row).select().single();
+  if (error) { toast("Couldn't bring it back. Try again."); return; }
+  S[key].push(data);
+  if (S[key].every(r => r.sort != null)) S[key].sort((a, b) => a.sort - b.sort);
+  render();
+  const label = rowLabel(data);
+  toast(label ? `Brought back ${label}` : "Brought it back");
+  log(label ? `brought back ${label}` : "brought back a deleted row");
 }
 async function updateEvent(patch) {
   const before = { ...S.event }; Object.assign(S.event, patch); render();
@@ -1181,14 +1213,15 @@ function itemSheet(i) {
         if (isNew) return insert("items", row);
         const ok = await update("items", i.id, row); if (ok) log(`edited ${row.title}`); return ok;
       },
-      del: isNew ? null : { label: "Delete item", run: () => remove("items", i.id) }
+      doneLabel: isNew ? "Add" : "Done",
+      del: isNew ? null : { label: "Delete item", key: "items", run: () => remove("items", i.id) }
     });
 }
 function guestSheet(g) {
   const isNew = !g; g = g || { first_name: "", last_name: "", likely: "", rsvp: "", notes: "" };
   openSheet(isNew ? "New guest" : `${g.first_name} ${g.last_name || ""}`.trim(),
     (isNew ? "" : `<div class="options">${[["Yes", "Coming"], ["No", "Can't come"], ["", "No reply yet"]].map(o => `<button type="button" class="btn ${String(g.rsvp || "") === o[0] ? "" : "plain"}" data-act="setrsvp" data-id="${g.id}" data-v="${o[0]}">${o[1]}</button>`).join("")}</div>`) +
-    box(fld("First name", "first_name", g.first_name, 'required autocomplete="off"') + fld("Last name", "last_name", g.last_name, 'autocomplete="off" placeholder="Optional"') + sel("Likely to come", "likely", g.likely || "", [["", "Not sure"], "Yes", "Maybe", "No"]) + (isNew ? sel("RSVP", "rsvp", "", [["", "No reply yet"], ["Yes", "Coming"], ["No", "Can't come"]]) : "")) +
+    box(fld("First name", "first_name", g.first_name, 'required autocomplete="off"') + fld("Last name", "last_name", g.last_name, 'autocomplete="off" placeholder="Optional"') + sel("Likely to come", "likely", g.likely || "", [["", "Not sure"]].concat(Object.entries(LIKELY))) + (isNew ? sel("RSVP", "rsvp", "", [["", "No reply yet"], ["Yes", "Coming"], ["No", "Can't come"]]) : "")) +
     box(area("Notes", "notes", g.notes, "Plus-one, dietary needs…")) +
     (g.guest_note ? `<section class="group"><h2>Note from ${esc(g.first_name)}</h2><div class="cells"><p class="gnotebox">${esc(g.guest_note)}</p></div><p class="foot">Sent with their RSVP from the guest link.</p></section>` : ""),
     {
@@ -1198,7 +1231,8 @@ function guestSheet(g) {
         if (isNew) row.rsvp = clean(fd.get("rsvp"));
         return isNew ? insert("guests", row) : update("guests", g.id, row);
       },
-      del: isNew ? null : { label: "Remove guest", run: () => remove("guests", g.id) }
+      doneLabel: isNew ? "Add" : "Done",
+      del: isNew ? null : { label: "Remove guest", key: "guests", run: () => remove("guests", g.id) }
     });
 }
 function menuSheet(m) {
@@ -1216,7 +1250,8 @@ function menuSheet(m) {
         const row = { name, section: clean(fd.get("section")) || "Food", qty: isFinite(q) && q >= 0 && q <= 100000 ? q : null, servings: clean(fd.get("servings")), price_cents: toCents(fd.get("price")), notes: clean(fd.get("notes")) };
         return isNew ? insert("menu", row) : update("menu", m.id, row);
       },
-      del: isNew ? null : { label: "Delete", run: () => remove("menu", m.id) }
+      doneLabel: isNew ? "Add" : "Done",
+      del: isNew ? null : { label: "Delete", key: "menu", run: () => remove("menu", m.id) }
     });
 }
 function actSheet(a) {
@@ -1236,7 +1271,8 @@ function actSheet(a) {
         if (isNew) return insert("acts", row);
         const ok = await update("acts", a.id, row); if (ok) log(`edited ${row.title}`); return ok;
       },
-      del: isNew ? null : { label: "Delete activity", run: () => remove("acts", a.id) }
+      doneLabel: isNew ? "Add" : "Done",
+      del: isNew ? null : { label: "Delete activity", key: "acts", run: () => remove("acts", a.id) }
     });
 }
 function expSheet(e) {
@@ -1250,7 +1286,8 @@ function expSheet(e) {
         const row = { item, cost_cents: c, person: clean(fd.get("person")) };
         return isNew ? insert("exp", row) : update("exp", e.id, row);
       },
-      del: isNew ? null : { label: "Delete expense", run: () => remove("exp", e.id) }
+      doneLabel: isNew ? "Add" : "Done",
+      del: isNew ? null : { label: "Delete expense", key: "exp", run: () => remove("exp", e.id) }
     });
 }
 async function resolvePin(url) {
@@ -1280,7 +1317,7 @@ function inspSheet(x, prefill = "") {
         if (isNew) { const ok = await insert("insp", row); if (ok) log(`added the board ${row.caption || "from Pinterest"}`); return ok; }
         return update("insp", x.id, row);
       },
-      del: isNew ? null : { label: "Remove board", run: () => remove("insp", x.id) }
+      del: isNew ? null : { label: "Remove board", key: "insp", run: () => remove("insp", x.id) }
     });
 }
 function designSheet(d) {
@@ -1305,7 +1342,7 @@ function designSheet(d) {
         }
         return ok;
       },
-      del: isNew ? null : { label: "Remove design", run: () => remove("designs", d.id) }
+      del: isNew ? null : { label: "Remove design", key: "designs", run: () => remove("designs", d.id) }
     });
 }
 function designHelpSheet() {
@@ -1422,7 +1459,13 @@ document.addEventListener("click", async ev => {
   const id = b.dataset.id, v = b.dataset.v;
   switch (b.dataset.act) {
     case "close": closeSheet(); break;
-    case "sheetdel": { const run = sheetDel; closeSheet(); if (run) { const ok = await run(); if (ok) toast("Deleted"); } break; }
+    case "sheetdel": {
+      const run = sheetDel, key = sheetDelKey; closeSheet(); if (!run) break;
+      const row = await run(); if (!row) break;
+      // a deleted row can come back for a few seconds (photos can't: their pictures are gone with them)
+      if (key && typeof row === "object") toast(`Deleted ${clip(rowLabel(row), 40) || "it"}`, { label: "Undo", run: () => restore(key, row) }); else toast("Deleted");
+      break;
+    }
     case "tick": { const i = find("items", id); if (i && await update("items", id, { done: !i.done })) log(i.done ? `checked off ${i.title}` : `unchecked ${i.title}`); break; }
     case "claim": {
       if (!me) { whoSheet(true); break; }
@@ -1468,6 +1511,7 @@ document.addEventListener("click", async ev => {
     case "insp": inspSheet(find("insp", id)); break;
     case "addinsp": inspSheet(null); break;
     case "addidea": addIdeaSheet(); break;
+    case "ideastab": if (IDEA_TABS.some(x => x[0] === v)) { ui.ideas = v; render(); window.scrollTo(0, 0); } break;
     case "adddesign": designSheet(null); break;
     case "design": designSheet(find("designs", id)); break;
     case "designhelp": designHelpSheet(); break;
