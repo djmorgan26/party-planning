@@ -430,6 +430,8 @@ const guestActions = fc.oneof(
     if (!t.d.querySelector("#ganswer")) return;
     t.answering = t.guestFor();
     if (v) await click(t, t.d.querySelector(`[data-act=gans][data-v="${v}"]`));
+    // A guest who already answered comes back with that answer chosen; sending it again confirms it.
+    t.sendAs = t.d.querySelector("[data-act=gans][aria-pressed=true]")?.dataset.v || "";
     const f = t.d.querySelector("#ganswer"); f.elements.gnote.value = note;
     f.dispatchEvent(new t.w.Event("submit", { cancelable: true, bubbles: true })); await tick(5); await settle(t.w);
   } })),
@@ -455,6 +457,8 @@ async function runGuestSequence(seq) {
       if (t.d.querySelector(".pbt-inject")) p.push("typed text was turned into HTML (injection)");
       if (/\bNaN\b|\bundefined\b|\[object Object\]/.test(txt) && !/undefined|NaN|object Object/.test(JSON.stringify(t.fake.db.guests) + (t.lastQ || ""))) p.push("broken value shown on the guest page");
       if (t.fake.ctl.tableCalls) p.push("the guest page read or wrote a table directly instead of the guest functions");
+      const none = txt.match(/No one named “([^”]*)” is on the list/), box = t.d.querySelector("#gfind [name=gname]");
+      if (none && box && none[1] !== box.value.trim()) p.push(`"No one named" names an old search, not what's in the box (${JSON.stringify(none[1])} vs ${JSON.stringify(box.value)})`);
       if (t.w.localStorage.getItem("pp-key")) p.push("opening a guest link saved a party key on the device");
       if (!t.d.querySelector("h1") || !txt.includes(EVENT.name)) p.push("guest page doesn't show the party name");
       if (!t.d.getElementById("tabbar").hidden) p.push("guests can see the planning tabs");
@@ -468,15 +472,16 @@ async function runGuestSequence(seq) {
         else if (!g.searchParams.get("details").includes("?g=GST4KW")) p.push("guest calendar event doesn't link back to the RSVP page");
       }
       if (a.check === "rsvp" && t.answering) {
-        const changed = JSON.stringify(t.fake.db.guests) !== before.guests;
-        if (a.v && !before.failArmed) {
-          if (!t.fake.db.guests.some(x => x.rsvp === a.v && x.first_name === t.answering)) p.push(`guest answered ${a.v} but it wasn't saved`);
+        const changed = JSON.stringify(t.fake.db.guests) !== before.guests, v = t.sendAs;
+        if (a.v && v !== a.v) p.push(`guest tapped ${a.v} but ${v || "nothing"} is chosen`);
+        if (v && !before.failArmed) {
+          if (!t.fake.db.guests.some(x => x.rsvp === v && x.first_name === t.answering)) p.push(`guest answered ${v} but it wasn't saved`);
           if (t.fake.db.activity.length === before.act) p.push("guest RSVP saved but not in Recent activity");
           if (!t.d.querySelector(".gdone")) p.push("guest RSVP saved but no thank-you shown");
         }
-        if (!a.v && changed) p.push("RSVP saved without choosing yes or no");
-        if ((!a.v || before.failArmed) && !changed && !t.d.getElementById("toast").textContent.trim()) p.push("unsent RSVP showed no message");
-        t.answering = null;
+        if (!v && changed) p.push("RSVP saved without choosing yes or no");
+        if ((!v || before.failArmed) && !changed && !t.d.getElementById("toast").textContent.trim()) p.push("unsent RSVP showed no message");
+        t.answering = null; t.sendAs = "";
       }
       if (p.length) return { ok: false, problems: p, steps: log };
     }

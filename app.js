@@ -1493,7 +1493,7 @@ const firstOf = n => String(n || "").split(" ")[0];
 async function guestFind(q) {
   // G.q also fills the search box; results are cleared so the "No one named" line never pairs a new query with old results.
   q = String(q || "").trim().slice(0, 80); G.q = q; G.results = null;
-  if (q.length < 2) { toast("Type your first name."); return; }
+  if (q.length < 2) { guestRender(); toast("Type your first name."); return; }
   G.busy = true; guestRender();
   const { data, error } = await db.rpc("guest_lookup", { p_code: guestCode, p_name: q });
   G.busy = false;
