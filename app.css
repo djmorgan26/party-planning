@@ -97,6 +97,12 @@ button.cell:active,.cell.tap:active{background:var(--fill)}
 .hero h2{font:800 26px/1.1 var(--round);margin:2px 0 6px;letter-spacing:-.01em}
 .hero p{margin:0;color:var(--mute);font-size:15px}
 .hero .facts{display:grid;gap:2px;margin-top:8px;font-size:15px}
+.dateline{display:flex;align-items:center;gap:8px}
+.calbtn{flex:none;width:34px;height:34px;border-radius:50%;display:grid;place-items:center;background:var(--petal);color:var(--rose-ink)}
+.calbtn svg{width:19px;height:19px}
+.calbtn:active{opacity:.6}
+a.calopt{color:inherit;text-decoration:none}
+a.calopt:active{background:var(--fill)}
 .add-inline{color:var(--rose-ink);font-weight:600;font-size:15px;min-height:32px;text-align:left}
 .stats{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px;margin:0 0 26px}
 .stat{background:var(--surface);border-radius:14px;padding:12px 14px}

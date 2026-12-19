@@ -11,7 +11,7 @@ const APP = path.join(__dirname, "..");
 const html = fs.readFileSync(path.join(APP, "index.html"), "utf8").replace(/<script[^>]*src=[^>]*><\/script>/g, "").replace(/<link[^>]*>/g, "");
 const appJs = fs.readFileSync(path.join(APP, "app.js"), "utf8");
 
-const EVENT = { id: "e1", code: "GROWN7", share_key: "k".repeat(24), name: "Locally Grown", kind: "Baby shower", honoree: "Ashleigh", event_date: "2027-03-21", start_time: null, venue: null, venue_address: null, venue_lat: null, venue_lng: null, budget_cents: null };
+const EVENT = { id: "e1", code: "GROWN7", share_key: "k".repeat(24), name: "Locally Grown", kind: "Baby shower", honoree: "Ashleigh", event_date: "2027-03-21", start_time: null, end_time: null, venue: null, venue_address: null, venue_lat: null, venue_lng: null, budget_cents: null };
 const seed = () => ({
   events: [EVENT],
   helpers: ["Ashleigh", "Jen", "Lynn", "Group"].map((name, i) => ({ id: "h" + i, event_id: "e1", name, is_owner: i === 0, sort: i })),
@@ -162,9 +162,34 @@ const actions = fc.oneof(
   fc.nat().map(i => ({ name: "open design full screen " + i, run: async t => { await go(t, "ideas"); await click(t, pick($$(t.d, "[data-act=opendesign]"), i)); } })),
   fc.constant({ name: "close full-screen design", run: async t => { await click(t, t.d.querySelector("#dview:not([hidden]) [data-act=closedesign]")); } }),
   fc.constant({ name: "open design help", run: async t => { await go(t, "ideas"); await click(t, t.d.querySelector("[data-act=designhelp]")); } }),
+  fc.tuple(fc.constantFrom("", "14:00", "18:30", "23:00"), fc.constantFrom("", "17:00", "01:00", "14:00")).map(([st, en]) => ({ name: `set times start=${st || "none"} end=${en || "none"}`, mut: true, run: async t => { await go(t, "more"); await click(t, t.d.querySelector("[data-act=details]")); await fillAndSubmit(t, { start_time: st, end_time: en }); } })),
+  fc.constantFrom("google", "file", "outlook").map(kind => ({ name: "add to calendar with " + kind, check: "cal", kind, run: async t => { await go(t, "home"); await click(t, t.d.querySelector("[data-act=addcal]")); } })),
   fc.constant({ name: "next save fails", fail: true, run: async t => { t.fake.ctl.failNext = true; } }),
   fc.constant({ name: "cancel any sheet", run: async t => { await click(t, t.d.querySelector("[data-act=close]")); } })
 );
+
+// ---------- add to calendar: links must carry the party's own date, times and name ----------
+function calProblems(t, kind) {
+  const e = t.fake.db.events[0], btn = t.d.querySelector("[data-act=addcal]"), p = [];
+  if (!e.event_date) { if (btn) p.push("calendar button shown with no party date"); return p; }
+  if (!sheetOpen(t)) { p.push("calendar button didn't open the calendar sheet"); return p; }
+  const links = $$(t.d, "#sheet a.calopt").map(a => new URL(a.href));
+  const g = links.find(u => u.hostname === "calendar.google.com"), f = links.find(u => u.searchParams.has("ics")), o = links.find(u => u.hostname === "outlook.live.com");
+  if (!g || !f || !o) { p.push("calendar sheet is missing Google, Apple or Outlook"); return p; }
+  const day = e.event_date.replace(/-/g, ""), st = e.start_time ? e.start_time.slice(0, 5).replace(":", "") : null;
+  const [gs, ge] = g.searchParams.get("dates").split("/");
+  for (const [who, s, en] of [["Google", gs, ge], ["calendar file", f.searchParams.get("start"), f.searchParams.get("end")]]) {
+    if (st ? s !== `${day}T${st}00` : s !== day) p.push(`${who} start ${s} doesn't match the party (${e.event_date} ${e.start_time})`);
+    if (!(en > s)) p.push(`${who} ends (${en}) before it starts (${s})`);
+    if (e.end_time && st && en.slice(-6, -2) !== e.end_time.slice(0, 5).replace(":", "")) p.push(`${who} end ${en} doesn't match end time ${e.end_time}`);
+  }
+  if (g.searchParams.get("text") !== e.name || f.searchParams.get("ics") !== e.name || o.searchParams.get("subject") !== e.name) p.push("calendar event name doesn't match the party name");
+  if (o.searchParams.get("allday") !== String(!st)) p.push("Outlook all-day flag is wrong");
+  const a = $$(t.d, "#sheet a.calopt").find(x => kind === "google" ? x.href.includes("google") : kind === "outlook" ? x.href.includes("outlook") : x.href.includes("ics="));
+  if (kind !== "file" && a.target !== "_blank") p.push(`${kind} link doesn't open in a new tab`);
+  a.click();
+  return p;
+}
 
 // ---------- rules that must always hold ----------
 function checkRules(t, step) {
@@ -246,6 +271,7 @@ async function runSequence(seq) {
         if (!a.want && added === 0 && !sheetOpen(t)) p.push("refused design closed the sheet without saying why");
         if (!a.want && added === 0 && !t.d.getElementById("toast").textContent.trim()) p.push("refused design showed no message");
       }
+      if (a.check === "cal") p.push(...calProblems(t, a.kind));
       if (t.skipWhen) { t.skipWhen = false; t.lastItem = null; }
       if (a.check === "when" && t.lastItem) {
         const it = t.lastItem;

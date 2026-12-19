@@ -110,6 +110,7 @@ const I = {
   photo: '<rect x="3" y="5" width="18" height="14" rx="2.5"/><circle cx="9" cy="10" r="1.8"/><path d="m4 17 5-4.5 4 3.5 3-2.5 4 3.5"/>',
   wallet: '<rect x="3" y="6" width="18" height="13" rx="2.5"/><path d="M3 10h18M16 14.5h2"/>',
   cal: '<rect x="3.5" y="5" width="17" height="15" rx="2.5"/><path d="M3.5 9.5h17M8 3v4M16 3v4"/>',
+  calAdd: '<rect x="3.5" y="5" width="17" height="15" rx="2.5"/><path d="M3.5 9.5h17M8 3v4M16 3v4M12 12.5v5M9.5 15h5"/>',
   share: '<path d="M12 3v12M7.5 7.5 12 3l4.5 4.5M5 12v7a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-7"/>',
   person: '<circle cx="12" cy="8" r="4"/><path d="M4 21c1-4.3 4.2-6.5 8-6.5s7 2.2 8 6.5"/>',
   chev: '<path d="m9 5 7 7-7 7"/>',
@@ -191,7 +192,7 @@ function home() {
       <div class="kind">${esc(e.kind)}${e.honoree ? ` for ${esc(e.honoree)}` : ""}</div>
       <h2>${esc(e.name)}</h2>
       <div class="facts">
-        ${D ? `<span>${D.toLocaleDateString("en-US", { weekday: "long", month: "long", day: "numeric" })}${e.start_time ? ` at ${fmtTime(e.start_time)}` : ""}</span>` : `<button class="add-inline" data-act="details">Add the date</button>`}
+        ${D ? `<span class="dateline"><span>${D.toLocaleDateString("en-US", { weekday: "long", month: "long", day: "numeric" })}${e.start_time ? ` at ${fmtTime(e.start_time)}${e.end_time ? `\u2013${fmtTime(e.end_time)}` : ""}` : ""}</span><button class="calbtn" data-act="addcal" aria-label="Add to calendar" title="Add to calendar">${svg(I.calAdd, 1.9)}</button></span>` : `<button class="add-inline" data-act="details">Add the date</button>`}
         ${D && !e.start_time ? `<button class="add-inline" data-act="details">Add a start time</button>` : ""}
         ${e.venue ? `<button class="venue-line" data-act="venue"><b>${esc(e.venue)}</b>${e.venue_address ? `<span>${esc(e.venue_address)}</span>` : ""}</button>` : `<button class="add-inline" data-act="venue">Add the venue</button>`}
       </div>
@@ -209,6 +210,48 @@ function home() {
     group("Recent activity", S.log.length ? S.log.slice(0, 6).map(a => `<li class="cell"><span class="main"><span class="t" style="font-size:15px">${a.actor ? `<b style="font-weight:600">${esc(a.actor)}</b> ` : ""}${esc(a.text)}</span></span><span class="v" style="font-size:14px">${ago(a.created_at)}</span></li>`).join("") : emptyCell("Nothing yet", "Changes people make show up here.")) + `</div></div>`
   );
 }
+/* ---------- Add to calendar: Google opens its own page; Apple and every other app get an .ics file from our "places" function ---------- */
+const CAL_HOURS = 2; // length used when no end time is set
+function calEvent(e) {
+  const p2 = n => String(n).padStart(2, "0");
+  const [y, m, d] = e.event_date.split("-").map(Number);
+  const day = dt => `${dt.getFullYear()}${p2(dt.getMonth() + 1)}${p2(dt.getDate())}`;
+  const stamp = dt => `${day(dt)}T${p2(dt.getHours())}${p2(dt.getMinutes())}00`;
+  const iso = dt => e.start_time ? dt.toISOString().replace(/\.\d+/, "") : `${dt.getFullYear()}-${p2(dt.getMonth() + 1)}-${p2(dt.getDate())}`;
+  let start, end;
+  if (e.start_time) {
+    const [sh, sm] = e.start_time.split(":").map(Number);
+    start = new Date(y, m - 1, d, sh, sm);
+    if (e.end_time) { const [eh, em] = e.end_time.split(":").map(Number); end = new Date(y, m - 1, d, eh, em); if (end <= start) end.setDate(end.getDate() + 1); }
+    else end = new Date(start.getTime() + CAL_HOURS * 36e5);
+  } else { start = new Date(y, m - 1, d); end = new Date(y, m - 1, d + 1); }
+  const fmt = e.start_time ? stamp : day;
+  const where = [e.venue, e.venue_address].filter(Boolean).join(", ");
+  const link = location.origin + "/?k=" + encodeURIComponent(e.code);
+  const note = [e.honoree ? `${e.kind} for ${e.honoree}` : e.kind, e.theme && `Theme: ${e.theme}`, e.dress_code && `Dress code: ${e.dress_code}`, `Party page: ${link}`].filter(Boolean).join("\n");
+  return { title: e.name, start: fmt(start), end: fmt(end), isoStart: iso(start), isoEnd: iso(end), allDay: !e.start_time, where, note, link };
+}
+function calLinks(e) {
+  const c = calEvent(e);
+  const g = new URLSearchParams({ action: "TEMPLATE", text: c.title, dates: `${c.start}/${c.end}`, details: c.note });
+  if (c.where) g.set("location", c.where);
+  const f = new URL(CFG.supabaseUrl + "/functions/v1/places");
+  Object.entries({ ics: c.title, start: c.start, end: c.end, loc: c.where, note: c.note, link: c.link, uid: e.id }).forEach(([k, v]) => v && f.searchParams.set(k, v));
+  const o = new URLSearchParams({ path: "/calendar/action/compose", rru: "addevent", subject: c.title, startdt: c.isoStart, enddt: c.isoEnd, body: c.note, allday: String(c.allDay) });
+  if (c.where) o.set("location", c.where);
+  return { google: "https://calendar.google.com/calendar/render?" + g, file: f.toString(), outlook: "https://outlook.live.com/calendar/0/deeplink/compose?" + o };
+}
+function calSheet() {
+  const e = S.event, l = calLinks(e);
+  const opt = (href, name, hint, newTab) => `<li><a class="cell calopt" href="${esc(href)}" data-act="calgo"${newTab ? ' target="_blank" rel="noopener"' : ""}><span class="main"><span class="t">${name}</span><span class="s"><span>${hint}</span></span></span>${chev}</a></li>`;
+  const apple = opt(l.file, "Apple Calendar", "iPhone, iPad or Mac"), google = opt(l.google, "Google Calendar", "Opens Google Calendar to save it", true);
+  const android = /Android/i.test(navigator.userAgent);
+  openSheet("Add to calendar",
+    `<p class="lede" style="margin:4px 4px 14px">Save ${esc(e.name)} to your calendar with the time, place and a link back here.</p>` +
+    group("", (android ? google + apple : apple + google) + opt(l.outlook, "Outlook", "Opens Outlook on the web", true) + opt(l.file, "Another calendar app", "Downloads a calendar file it can open"),
+      e.start_time && !e.end_time ? `There's no end time yet, so it's saved as ${CAL_HOURS} hours. <button type="button" class="add-inline" data-act="details">Add an end time</button>` : e.start_time ? "" : `There's no start time yet, so it's saved as an all-day event. <button type="button" class="add-inline" data-act="details">Add a start time</button>`));
+}
+
 /* ---------- Venue: search and map image come from our Supabase "places" function (Geoapify free tier) ---------- */
 const hasSpot = () => S.event && S.event.venue_lat != null && S.event.venue_lng != null;
 function mapLinks(e) {
@@ -916,13 +959,13 @@ function detailsSheet() {
   const e = S.event;
   openSheet("Event details",
     box(fld("Name", "name", e.name, "required") + fld("Type", "kind", e.kind, 'placeholder="Baby shower"') + fld("For", "honoree", e.honoree, 'placeholder="Optional"')) +
-    box(fld("Date", "event_date", e.event_date, 'type="date"') + fld("Start time", "start_time", e.start_time ? e.start_time.slice(0, 5) : "", 'type="time"') + `<button type="button" class="field" data-act="venue" style="width:100%"><label style="text-align:left">Venue</label><span style="flex:1;text-align:right;color:var(--mute);white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${esc(e.venue || "Not set yet")}</span>${chev}</button>`) +
+    box(fld("Date", "event_date", e.event_date, 'type="date"') + fld("Start time", "start_time", e.start_time ? e.start_time.slice(0, 5) : "", 'type="time"') + fld("End time", "end_time", e.end_time ? e.end_time.slice(0, 5) : "", 'type="time"') + `<button type="button" class="field" data-act="venue" style="width:100%"><label style="text-align:left">Venue</label><span style="flex:1;text-align:right;color:var(--mute);white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${esc(e.venue || "Not set yet")}</span>${chev}</button>`) +
     box(`<button type="button" class="field" data-act="look" style="width:100%"><label style="text-align:left">Theme and dress</label><span style="flex:1;text-align:right;color:var(--mute);white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${esc([e.theme, e.dress_code].filter(Boolean).join(", ") || "Not set yet")}</span>${chev}</button>`) +
     box(fld("Budget", "budget", e.budget_cents != null ? (e.budget_cents / 100).toFixed(0) : "", 'inputmode="decimal" placeholder="Optional"')),
     {
       onDone: async fd => {
         const name = clean(fd.get("name")); if (!name) { toast("The party needs a name."); return false; }
-        const ok = await updateEvent({ name, kind: clean(fd.get("kind")) || "Party", honoree: clean(fd.get("honoree")), event_date: clean(fd.get("event_date")), start_time: clean(fd.get("start_time")), budget_cents: toCents(fd.get("budget")) });
+        const ok = await updateEvent({ name, kind: clean(fd.get("kind")) || "Party", honoree: clean(fd.get("honoree")), event_date: clean(fd.get("event_date")), start_time: clean(fd.get("start_time")), end_time: clean(fd.get("end_time")), budget_cents: toCents(fd.get("budget")) });
         if (ok) log("updated the party details");
         return ok;
       }
@@ -1031,6 +1074,8 @@ document.addEventListener("click", async ev => {
       break;
     }
     case "details": detailsSheet(); break;
+    case "addcal": calSheet(); break;
+    case "calgo": setTimeout(closeSheet, 0); break;
     case "share": shareSheet(); break;
     case "whoami": whoSheet(false); break;
     case "pickme": closeSheet(); setMe(v); break;

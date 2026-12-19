@@ -25,7 +25,7 @@ def seed(long):
     L = (lambda s: s + " " + "really long wording that keeps going" * 2) if long else (lambda s: s)
     return {
         "events": [{"id": "e1", "code": "GROWN7", "share_key": "k" * 24, "name": L("Locally Grown"), "kind": "Baby shower", "honoree": "Ashleigh",
-                    "event_date": "2027-03-21", "start_time": None, "venue": L("Henri's Bakery & Deli") if long else None,
+                    "event_date": "2027-03-21", "start_time": "14:00:00" if long else None, "end_time": "17:30:00" if long else None, "venue": L("Henri's Bakery & Deli") if long else None,
                     "venue_address": "400 Active Oval, Atlanta, Georgia" if long else None, "venue_lat": None, "venue_lng": None, "budget_cents": 50000 if long else None}],
         "helpers": [{"id": f"h{i}", "event_id": "e1", "name": n, "is_owner": i == 0, "sort": i} for i, n in enumerate(["Ashleigh", "Jen", L("Mary Brittany Schmitz"), "Group"])],
         "items": [{"id": f"i{i}", "event_id": "e1", "list": l, "category": c, "title": L(t), "assignee": a, "timing": tm, "done": d, "store": L("Trader Joe's") if long else None,
@@ -87,7 +87,7 @@ VIEWS = ["home", "checklist", "guests", "more", "menu", "activities", "ideas", "
 SHEETS = {"pinviewer": "[data-act=pin]", "none": None, "item": "[data-act=item]", "guest": "[data-act=guest]", "details": "[data-act=details]", "share": "[data-act=share]",
           "newparty": "[data-act=newparty]", "venue": "[data-act=venue]", "who": "[data-act=whoami]", "expense": "[data-act=addexp]",
           "designs": None, "designview": "[data-act=opendesign]", "designfail": None, "adddesign": "[data-act=adddesign]", "editdesign": "[data-act=design]",
-          "designhelp": "[data-act=designhelp]", "addidea": "[data-act=addidea]", "nodesigns": None}
+          "designhelp": "[data-act=designhelp]", "calendar": "[data-act=addcal]", "addidea": "[data-act=addidea]", "nodesigns": None}
 DESIGN_CASES = ("designs", "designview", "designfail", "adddesign", "editdesign", "designhelp", "addidea", "nodesigns")
 
 @settings(max_examples=int(sys.argv[1]) if len(sys.argv) > 1 else 120, deadline=None, suppress_health_check=list(HealthCheck), phases=[Phase.generate])
@@ -127,7 +127,7 @@ def test_layout(width, view, sheet, long, named):
             page.evaluate("location.hash='ideas'"); page.wait_for_timeout(250)
         if sheet in DESIGN_CASES:
             page.evaluate("location.hash='ideas'"); page.wait_for_timeout(250)
-        if sheet == "venue":
+        if sheet in ("venue", "calendar"):
             page.evaluate("location.hash='home'"); page.wait_for_timeout(80)
         page.evaluate(f"document.querySelector('{target}')?.click()")
         page.wait_for_timeout(120)

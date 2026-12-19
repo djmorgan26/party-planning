@@ -19,7 +19,7 @@ Guidance for coding agents working on Party Planner. Read `README.md` first for 
 | `app.js` | The whole app, in sections marked `/* ---------- Name ---------- */`: access key, state, dates, icons, shell, item cells, views, venue, activities, sheets, data writes, sheet builders, events (click/change handlers), keeping in sync, Pinterest, start. |
 | `app.css` | All styles. Design tokens are in `:root`. |
 | `supabase/schema.sql` | Snapshot of tables, constraints, functions and RLS policies. Reference only; refresh it after any migration. |
-| `supabase/functions/places/index.ts` | Edge Function: `?q=` venue search, `?map=` static map PNG, `?expand=` pin.it links, `?board=` public Pinterest board pins, `?canva=` canva.link short links. Deployed with `verify_jwt` off. |
+| `supabase/functions/places/index.ts` | Edge Function: `?q=` venue search, `?map=` static map PNG, `?expand=` pin.it links, `?board=` public Pinterest board pins, `?canva=` canva.link short links, `?ics=` add-to-calendar files. Deployed with `verify_jwt` off. |
 | `tests/run.js`, `tests/fake-supabase.js` | Random user sessions (fast-check + jsdom) against an in-memory fake of the Supabase client. The fake mirrors the database's check constraints in `CHECKS`; add new ones there. |
 | `tests/layout.py` | Random screen sizes and pages in real Chrome (Hypothesis + Playwright). |
 

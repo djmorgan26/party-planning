@@ -7,7 +7,7 @@ A party-planning app for a small group of helpers. Built first for Ashleigh's "L
 
 ## What it does
 
-- **Home:** countdown ring, date, venue with a map, theme and dress code, what's due next, your list, what still needs someone, and recent activity.
+- **Home:** countdown ring, date and time with an add-to-calendar button (Apple, Google, Outlook or any app via an .ics file), venue with a map, theme and dress code, what's due next, your list, what still needs someone, and recent activity.
 - **Checklist:** To buy, To do and To bring lists, grouped by section. Items have an owner, a due time ("Night before", a calendar date and time, or "Early March"), a store, a link and a cost. Anyone can claim an item.
 - **Guests:** RSVPs and notes.
 - **Menu:** food and drinks by section.
@@ -28,7 +28,7 @@ There are no accounts. Each party has a secret 24-character share key and a shor
 |---|---|
 | Front end | Static `index.html`, `app.css`, `app.js`, `config.js`. Plain JavaScript, no framework, no build step. |
 | Database | Supabase project `party-planner` (ref `xnyrsyxxkzdyllamqjbx`, us-east-1). Schema snapshot in `supabase/schema.sql`. |
-| Server helpers | Supabase Edge Function `places` (`supabase/functions/places/index.ts`): venue search, static map images, Pinterest and Canva short-link expansion, and public board pins. Uses Geoapify's free tier; the key is the `GEOAPIFY_KEY` function secret. |
+| Server helpers | Supabase Edge Function `places` (`supabase/functions/places/index.ts`): venue search, static map images, Pinterest and Canva short-link expansion, public board pins, and .ics calendar files. Uses Geoapify's free tier; the key is the `GEOAPIFY_KEY` function secret. |
 | Hosting | Vercel project `party-planner`. Every push to `main` deploys to production in about 30 seconds. `.vercelignore` keeps tests, docs and `supabase/` off the site. |
 
 ## Run it locally

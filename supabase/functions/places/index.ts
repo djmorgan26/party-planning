@@ -4,6 +4,7 @@
 //   GET ?expand=https://pin.it/… -> { url }            Pinterest short link expanded to the full board link
 //   GET ?board=https://www.pinterest.com/user/board/ -> { board, pins }  public board pins for the in-app feed
 //   GET ?canva=https://canva.link/… -> { url }     Canva short link expanded to the design link
+//   GET ?ics=Title&start=..&end=..[&loc=..&note=..&link=..&uid=..] -> .ics calendar file (Apple Calendar, Outlook, any app)
 // The Geoapify key lives in the GEOAPIFY_KEY secret, so it never reaches the browser.
 const UA = "PartyPlanner/1.0 (https://ashleighs-parties.vercel.app)";
 const cors = {
@@ -176,6 +177,44 @@ async function boardPins(raw: string): Promise<Response> {
   }), { headers: { ...cors, "Content-Type": "application/json", "Cache-Control": "public, max-age=1800" } });
 }
 
+// One-event calendar file. Times are "floating" (no time zone), so the party
+// shows at the same clock time it was planned for. start/end are YYYYMMDD
+// (all day) or YYYYMMDDTHHMMSS.
+function calendarFile(p: URLSearchParams): Response {
+  const start = p.get("start") || "", end = p.get("end") || "";
+  const dt = /^\d{8}(T\d{6})?$/;
+  if (!dt.test(start) || !dt.test(end) || start.length !== end.length) return new Response("bad dates", { status: 400, headers: cors });
+  const text = (k: string, n: number) => (p.get(k) || "").trim().slice(0, n);
+  const esc = (s: string) => s.replace(/\\/g, "\\\\").replace(/;/g, "\\;").replace(/,/g, "\\,").replace(/\r?\n/g, "\\n");
+  const enc = new TextEncoder();
+  const fold = (line: string) => { // lines over 75 bytes continue on the next line after a space
+    const out: string[] = []; let cur = "", n = 0;
+    for (const ch of line) {
+      const b = enc.encode(ch).length;
+      if (n + b > 74) { out.push(cur); cur = " "; n = 1; }
+      cur += ch; n += b;
+    }
+    return [...out, cur].join("\r\n");
+  };
+  const title = text("ics", 200) || "Party", loc = text("loc", 400), note = text("note", 1500), link = text("link", 400);
+  const uid = /^[\w-]{1,64}$/.test(p.get("uid") || "") ? p.get("uid") : crypto.randomUUID();
+  const kind = start.length === 8 ? ";VALUE=DATE" : "";
+  const stamp = new Date().toISOString().replace(/[-:]/g, "").replace(/\.\d+/, "");
+  const lines = [
+    "BEGIN:VCALENDAR", "VERSION:2.0", "PRODID:-//Party Planner//EN", "CALSCALE:GREGORIAN", "METHOD:PUBLISH",
+    "BEGIN:VEVENT", `UID:${uid}@party-planner`, `DTSTAMP:${stamp}`, `DTSTART${kind}:${start}`, `DTEND${kind}:${end}`,
+    `SUMMARY:${esc(title)}`,
+    ...(loc ? [`LOCATION:${esc(loc)}`] : []),
+    ...(note ? [`DESCRIPTION:${esc(note)}`] : []),
+    ...(/^https?:\/\//.test(link) ? [`URL:${link}`] : []),
+    "END:VEVENT", "END:VCALENDAR",
+  ];
+  const file = (title.replace(/[^\w ]+/g, "").trim().replace(/\s+/g, "-").slice(0, 60) || "party") + ".ics";
+  return new Response(lines.map(fold).join("\r\n") + "\r\n", {
+    headers: { ...cors, "Content-Type": "text/calendar; charset=utf-8", "Content-Disposition": `attachment; filename="${file}"`, "Cache-Control": "no-store" },
+  });
+}
+
 Deno.serve(async (req) => {
   if (req.method === "OPTIONS") return new Response("ok", { headers: cors });
   if (req.method !== "GET") return json({ error: "Use GET" }, 405);
@@ -188,6 +227,7 @@ Deno.serve(async (req) => {
   if (board) return boardPins(board);
   const canva = url.searchParams.get("canva");
   if (canva) return expandCanva(canva);
+  if (url.searchParams.has("ics")) return calendarFile(url.searchParams);
   const q = (url.searchParams.get("q") || "").trim().slice(0, 120);
   const lat = url.searchParams.get("lat"), lon = url.searchParams.get("lon");
   if (q.length < 3) return json({ places: [] });
