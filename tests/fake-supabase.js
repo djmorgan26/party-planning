@@ -5,20 +5,36 @@ function makeFake(seed) {
   for (const t of ["events", "helpers", "items", "guests", "menu_items", "activities", "expenses", "inspiration", "designs", "activity", "pin_loves", "look_photos", "templates"]) db[t] = db[t] || [];
   let n = 1;
   const id = () => "id" + (n++);
-  const ctl = { failNext: false, writes: 0, navigatedTo: null, tableCalls: 0 };
+  const ctl = { failNext: false, writes: 0, navigatedTo: null, tableCalls: 0, refused: [] };
   // Mirrors the live database's check constraints, so the tests catch rows it would refuse.
+  // Text lengths count characters the way Postgres char_length does (an emoji is one).
+  const len = v => [...String(v)].length;
+  const max = (r, cols) => Object.entries(cols).every(([c, m]) => r[c] == null || len(r[c]) <= m);
+  const req = (r, c) => typeof r[c] === "string" && r[c].length >= 1;
+  const cents = v => v == null || (Number.isInteger(v) && v >= 0 && v <= 100000000);
   const CHECKS = {
-    designs: r => typeof r.title === "string" && r.title.length >= 1 && [...r.title].length <= 80 &&
+    events: r => req(r, "name") && max(r, { name: 120, kind: 60, honoree: 120, venue: 200, venue_address: 300, notes: 2000, theme: 120, dress_code: 120 }) && cents(r.budget_cents) &&
+      (r.venue_lat == null || (r.venue_lat >= -90 && r.venue_lat <= 90)) && (r.venue_lng == null || (r.venue_lng >= -180 && r.venue_lng <= 180)) &&
+      (r.look == null || (typeof r.look === "object" && !Array.isArray(r.look) && JSON.stringify(r.look).length <= 600 &&
+        ["accent", "bg"].every(k => r.look[k] == null || /^#[0-9A-Fa-f]{6}$/.test(r.look[k])))),
+    items: r => req(r, "title") && ["buy", "do", "bring"].includes(r.list) && max(r, { title: 120, category: 60, assignee: 60, timing: 60, store: 120, link: 2000 }) && cents(r.cost_cents),
+    guests: r => req(r, "first_name") && max(r, { first_name: 60, last_name: 60, notes: 1000, guest_note: 300 }) &&
+      (r.likely == null || ["Yes", "Maybe", "No"].includes(r.likely)) && (r.rsvp == null || ["Yes", "No"].includes(r.rsvp)),
+    helpers: r => req(r, "name") && max(r, { name: 60 }),
+    menu_items: r => req(r, "name") && req(r, "section") && max(r, { section: 60, name: 120, servings: 60, notes: 1000 }) && cents(r.price_cents) && (r.qty == null || (r.qty >= 0 && r.qty <= 100000)),
+    activities: r => req(r, "title") && max(r, { title: 120, description: 2000, timing: 60, helper: 60 }) && (r.tags == null || (r.tags.length <= 6 && len(r.tags.join(",")) <= 300)),
+    expenses: r => req(r, "item") && max(r, { item: 120, person: 60 }) && cents(r.cost_cents) && r.cost_cents != null,
+    inspiration: r => typeof r.url === "string" && r.url.startsWith("https://") && max(r, { url: 2000, caption: 120 }),
+    designs: r => typeof r.title === "string" && r.title.length >= 1 && len(r.title) <= 80 &&
       typeof r.url === "string" && r.url.length <= 500 && /^https:\/\/www\.canva\.com\/design\/[A-Za-z0-9_-]+\/[A-Za-z0-9_-]+\/view\?embed$/.test(r.url),
-    guests: r => r.guest_note == null || [...r.guest_note].length <= 300,
-    activity: r => typeof r.text === "string" && r.text.length >= 1,
-    events: r => r.look == null || (typeof r.look === "object" && !Array.isArray(r.look) && JSON.stringify(r.look).length <= 600 &&
-      ["accent", "bg"].every(k => r.look[k] == null || /^#[0-9A-Fa-f]{6}$/.test(r.look[k]))),
+    activity: r => typeof r.text === "string" && r.text.length >= 1 && r.text.length <= 200 && max(r, { actor: 120 }),
+    pin_loves: r => typeof r.who === "string" && len(r.who) >= 1 && len(r.who) <= 60 && String(r.pin_id).length <= 40,
     look_photos: r => typeof r.event_id === "string" && typeof r.photo === "string" && r.photo.length <= 300000 && /^data:image\/jpeg;base64,[A-Za-z0-9+/=]+$/.test(r.photo)
   };
   // Column defaults the live database fills in on insert
   const DEFAULTS = { items: { done: false } };
-  const refused = { data: null, error: { message: "violates check constraint" } };
+  const refusedRes = { data: null, error: { message: "violates check constraint" } };
+  const refuse = (t, row) => { ctl.refused.push(`${t}: ${JSON.stringify(row).slice(0, 160)}`); return refusedRes; };
   const fail = () => { if (ctl.failNext) { ctl.failNext = false; return { data: null, error: { message: "injected failure" } }; } return null; };
   function from(t) {
     ctl.tableCalls++;
@@ -34,19 +50,20 @@ function makeFake(seed) {
       const f = fail(); if (f) return f;
       ctl.writes++;
       if (q.op === "upsert") {  // look_photos is keyed by event_id
-        if (CHECKS[t] && !CHECKS[t](q.payload)) { ctl.writes--; return refused; }
+        if (CHECKS[t] && !CHECKS[t](q.payload)) { ctl.writes--; return refuse(t, q.payload); }
         const old = db[t].find(r => r.event_id === q.payload.event_id);
         if (old) Object.assign(old, q.payload); else db[t].push({ ...q.payload });
         return { data: null, error: null };
       }
       if (q.op === "insert") {
         const row = { id: id(), created_at: new Date(Date.now() + n).toISOString(), ...(DEFAULTS[t] || {}), ...q.payload };
-        if (CHECKS[t] && !CHECKS[t](row)) { ctl.writes--; return refused; }
+        if (CHECKS[t] && !CHECKS[t](row)) { ctl.writes--; return refuse(t, row); }
         db[t].push(row);
         return { data: JSON.parse(JSON.stringify(row)), error: null };
       }
       const hit = db[t].filter(r => q.filters.every(([c, v]) => r[c] === v));
-      if (q.op === "update" && CHECKS[t] && hit.some(r => !CHECKS[t]({ ...r, ...q.payload }))) { ctl.writes--; return refused; }
+      // (a row another device broke on purpose in the tests isn't the update's fault, so only new problems count)
+      if (q.op === "update" && CHECKS[t] && hit.some(r => CHECKS[t](r) && !CHECKS[t]({ ...r, ...q.payload }))) { ctl.writes--; return refuse(t, q.payload); }
       if (q.op === "update") hit.forEach(r => Object.assign(r, q.payload));
       if (q.op === "delete") db[t] = db[t].filter(r => !hit.includes(r));
       return { data: null, error: null };
@@ -71,6 +88,7 @@ function makeFake(seed) {
     if (name === "claim_item") {
       const it = db.items.find(i => i.id === args.item_id);
       if (!it || it.assignee) return Promise.resolve({ data: false, error: null });
+      if (!CHECKS.items({ ...it, assignee: args.who })) return Promise.resolve(refuse("items", { assignee: args.who }));
       it.assignee = args.who; ctl.writes++;
       return Promise.resolve({ data: true, error: null });
     }
@@ -104,7 +122,7 @@ function makeFake(seed) {
     if (name === "create_event") {  // mirrors create_event in supabase/schema.sql
       if (!String(args.p_name || "").trim()) return Promise.resolve({ data: null, error: { message: "name required" } });
       const t = (v, max) => { v = String(v ?? "").trim(); return v ? v.slice(0, max) : null; };
-      const ev = { id: id(), code: "N" + String(n).padStart(5, "0"), guest_code: "G" + String(n).padStart(5, "0"), share_key: "s".repeat(20) + n, name: String(args.p_name).trim(),
+      const ev = { id: id(), code: "N" + String(n).padStart(5, "0"), guest_code: "G" + String(n).padStart(5, "0"), share_key: "s".repeat(20) + n, name: t(args.p_name, 120),
         kind: t(args.p_kind, 60) || "Party", honoree: t(args.p_honoree, 120), event_date: args.p_date || null, start_time: null, end_time: null, venue: null, venue_address: null,
         venue_lat: null, venue_lng: null, budget_cents: null, theme: null, dress_code: null, look: null };
       db.events.push(ev); ctl.writes++;

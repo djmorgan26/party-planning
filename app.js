@@ -10,7 +10,9 @@ const $ = (s, r = document) => r.querySelector(s);
 const app = $("#app");
 const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 const money = c => "$" + ((c || 0) / 100).toLocaleString("en-US", { minimumFractionDigits: (c % 100) ? 2 : 0, maximumFractionDigits: 2 });
-const toCents = v => { const t = String(v ?? "").replace(/[$,\s]/g, ""); if (!/^\d*\.?\d+$/.test(t)) return null; const n = parseFloat(t); return isFinite(n) ? Math.round(n * 100) : null; };
+// Amounts must be under $1,000,000; the database checks the same limit.
+const MAX_CENTS = 100000000;
+const toCents = v => { const t = String(v ?? "").replace(/[$,\s]/g, ""); if (!/^\d*\.?\d+$/.test(t)) return null; const n = Math.round(parseFloat(t) * 100); return isFinite(n) && n <= MAX_CENTS ? n : null; };
 const MS = 864e5;
 const store = {
   get(k) { try { return localStorage.getItem(k); } catch { return null; } },
@@ -281,7 +283,7 @@ function calSheet(e = S.event, guest = false) {
       guest ? "" : e.start_time && !e.end_time ? `There's no end time yet, so it's saved as ${CAL_HOURS} hours. <button type="button" class="add-inline" data-act="details">Add an end time</button>` : e.start_time ? "" : `There's no start time yet, so it's saved as an all-day event. <button type="button" class="add-inline" data-act="details">Add a start time</button>`));
 }
 
-/* ---------- Venue: search and map image come from our Supabase "places" function (Geoapify free tier) ---------- */
+/* ---------- Venue: search comes from our Supabase "places" function (Geoapify free tier) ---------- */
 const hasSpot = () => S.event && S.event.venue_lat != null && S.event.venue_lng != null;
 function mapLinks(e) {
   const q = encodeURIComponent([e.venue, e.venue_address].filter(Boolean).join(", "));
@@ -318,7 +320,7 @@ async function searchPlaces(q) {
 function venueSheet() {
   const e = S.event;
   openSheet("Venue",
-    `<label class="search" style="margin:4px 0 10px">${svg(I.search).replace("<svg", '<svg width="18" height="18"')}<input id="vq" type="search" placeholder="Search a place or address" value="${esc(e.venue || "")}" autocomplete="off" aria-label="Search places"></label>
+    `<label class="search" style="margin:4px 0 10px">${svg(I.search).replace("<svg", '<svg width="18" height="18"')}<input id="vq" type="search" placeholder="Search a place or address" value="${esc(e.venue || "")}" maxlength="${LIMITS.venue}" autocomplete="off" aria-label="Search places"></label>
      <div class="chips" style="margin-bottom:12px"><button type="button" data-act="nearme" aria-pressed="${!!nearMe}">Near me</button></div>
      <section class="group"><ul class="cells" id="vlist"><li class="empty">Type a venue name, like a restaurant or a park, or an address.</li></ul><p class="foot">Place search by Geoapify, map data © OpenStreetMap. For a private home, type the address.</p></section>
      ${e.venue ? `<button type="button" class="btn danger" data-act="venueclear">Remove venue</button>` : ""}`, {});
@@ -342,7 +344,7 @@ const typedRow = q => `<li><button type="button" class="cell tap" data-act="venu
 async function saveVenue(v) {
   closeSheet();
   const before = S.event.venue;
-  if (await updateEvent({ venue: v.name, venue_address: v.addr || null, venue_lat: v.lat ?? null, venue_lng: v.lng ?? null })) {
+  if (await updateEvent({ venue: clip(v.name, LIMITS.venue), venue_address: clip(v.addr, LIMITS.venue_address) || null, venue_lat: v.lat ?? null, venue_lng: v.lng ?? null })) {
     toast(v.name ? "Venue saved" : "Venue removed");
     log(v.name ? `set the venue to ${v.name}` : `removed the venue${before ? ` (${before})` : ""}`);
   }
@@ -911,7 +913,7 @@ function openSheet(title, body, { onDone, doneLabel = "Done", del } = {}) {
   sh.innerHTML = `<div class="grab"></div><form id="sheetForm" novalidate><header><button type="button" class="navbtn" data-act="close">Cancel</button><h2 id="sheetTitle">${esc(title)}</h2>${onDone ? `<button class="navbtn done" type="submit">${doneLabel}</button>` : "<span></span>"}</header>${body}${del ? `<button type="button" class="btn danger" data-act="sheetdel" style="margin-top:8px">${esc(del.label)}</button>` : ""}</form>`;
   sh.hidden = false; $("#scrim").hidden = false; document.body.style.overflow = "hidden";
   sheetSubmit = onDone || null; sheetDel = del?.run || null;
-  $("#sheetForm").onsubmit = async ev => { ev.preventDefault(); if (!sheetSubmit) return; const fd = new FormData(ev.target); const ok = await sheetSubmit(fd); if (ok !== false) closeSheet(); };
+  $("#sheetForm").onsubmit = async ev => { ev.preventDefault(); if (!sheetSubmit) return; clampForm(ev.target); const fd = new FormData(ev.target); const ok = await sheetSubmit(fd); if (ok !== false) closeSheet(); };
   const first = sh.querySelector("input:not([type=hidden]),select,textarea"); if (first && matchMedia("(hover:hover)").matches) first.focus();
 }
 let sheetDel = null;
@@ -921,12 +923,21 @@ function closeSheet() {
 }
 $("#scrim").addEventListener("click", closeSheet);
 
-const fld = (label, name, val, attrs = "") => `<div class="field"><label for="f-${name}">${label}</label><input id="f-${name}" name="${name}" value="${esc(val ?? "")}" ${attrs}></div>`;
+// Longest text each field may hold, by field name. The database has a check with the same limit on each column.
+const LIMITS = { name: 120, kind: 60, honoree: 120, title: 120, category: 60, newcat: 60, assignee: 60, timing: 60, store: 120, link: 2000, url: 2000,
+  first_name: 60, last_name: 60, notes: 1000, description: 2000, section: 60, servings: 60, helper: 60, person: 60, item: 120, caption: 120,
+  tags: 300, newhelper: 60, othername: 60, me: 60, venue: 200, venue_address: 300 };
+const lim = (name, attrs) => LIMITS[name] && !/maxlength=/.test(attrs) ? ` maxlength="${LIMITS[name]}"` : "";
+const fld = (label, name, val, attrs = "") => `<div class="field"><label for="f-${name}">${label}</label><input id="f-${name}" name="${name}" value="${esc(val ?? "")}" ${attrs}${lim(name, attrs)}></div>`;
 const sel = (label, name, val, opts) => `<div class="field"><label for="f-${name}">${label}</label><select id="f-${name}" name="${name}">${opts.map(o => { const [v, t] = Array.isArray(o) ? o : [o, o]; return `<option value="${esc(v)}"${String(v) === String(val ?? "") ? " selected" : ""}>${esc(t)}</option>`; }).join("")}</select></div>`;
-const area = (label, name, val, ph = "") => `<div class="field stack"><label for="f-${name}">${label}</label><textarea id="f-${name}" name="${name}" placeholder="${esc(ph)}">${esc(val ?? "")}</textarea></div>`;
+const area = (label, name, val, ph = "") => `<div class="field stack"><label for="f-${name}">${label}</label><textarea id="f-${name}" name="${name}" placeholder="${esc(ph)}"${lim(name, "")}>${esc(val ?? "")}</textarea></div>`;
 const box = inner => `<section class="group"><div class="cells">${inner}</div></section>`;
 const helperOpts = () => [["", "Unclaimed"]].concat(S.helpers.map(h => [h.name, h.name]));
 const clean = v => { v = (v ?? "").toString().trim(); return v === "" ? null : v; };
+// Cut text to n characters (whole emoji, as the database counts them).
+const clip = (v, n) => v == null ? v : [...String(v)].slice(0, n).join("");
+// maxlength stops typing, but pasted or scripted values can still run long, so cut every field to its limit before saving.
+const clampForm = f => f.querySelectorAll("input[maxlength], textarea[maxlength]").forEach(el => { const n = +el.getAttribute("maxlength"); if (n > 0 && [...el.value].length > n) el.value = clip(el.value, n); });
 
 /* ---------- Data writes ---------- */
 // toast(text) or toast(text, { label, run }) for a short-lived action like Undo
@@ -1043,7 +1054,7 @@ function itemSheet(i) {
     box(fld("Item", "title", i.title, 'required placeholder="What needs doing?"')) +
     box(sel("List", "list", i.list, LIST_NAMES) +
       `<div class="field"><label for="f-category">Section</label><select id="f-category" name="category">${sectionOptions(i.list, i.category)}</select></div>
-       <div class="field" id="newcatrow" hidden><label for="f-newcat">New section</label><input id="f-newcat" name="newcat" placeholder="Like Decorations" autocomplete="off"></div>` +
+       <div class="field" id="newcatrow" hidden><label for="f-newcat">New section</label><input id="f-newcat" name="newcat" placeholder="Like Decorations" autocomplete="off" maxlength="${LIMITS.newcat}"></div>` +
       sel("Who", "assignee", i.assignee || "", helperOpts())) +
     `<section class="group"><div class="cells">${whenField(i)}</div><p class="foot" id="whenhint">${esc(whenHint(i))}</p></section>` +
     `<section class="group" id="extras"${(i.store || i.link || i.cost_cents != null) ? "" : " hidden"}><div class="cells">${fld("Store", "store", i.store, 'placeholder="Optional"') + fld("Link", "link", i.link, 'inputmode="url" autocapitalize="off" autocorrect="off" spellcheck="false" placeholder="Paste a link to the item"') + fld("Cost", "cost", i.cost_cents != null ? (i.cost_cents / 100).toFixed(2) : "", 'inputmode="decimal" placeholder="$0"')}</div></section>` +
@@ -1054,7 +1065,7 @@ function itemSheet(i) {
         const title = clean(fd.get("title")); if (!title) { toast("Give the item a name."); return false; }
         const link = tidyLink(fd.get("link"));
         if (link && !/^https:\/\/[^\s/"'<>]+\.[^\s"'<>]+$/i.test(link)) { toast("That doesn't look like a web link. Paste the whole address."); return false; }
-        const cost = toCents(fd.get("cost")); if (clean(fd.get("cost")) && cost == null) { toast("Cost needs to be a number, like 12.50"); return false; }
+        const cost = toCents(fd.get("cost")); if (clean(fd.get("cost")) && cost == null) { toast("Use a cost like 12.50, under $1M"); return false; }
         let category = fd.get("category");
         if (category === "__new") { category = clean(fd.get("newcat")); if (!category) { toast("Name the new section."); return false; } }
         const isDate = fd.get("timing") === "__date";
@@ -1095,8 +1106,8 @@ function menuSheet(m) {
       onDone: async fd => {
         const name = clean(fd.get("name")); if (!name) { toast("Give it a name."); return false; }
         const q = parseFloat(fd.get("qty"));
-        if (clean(fd.get("price")) && toCents(fd.get("price")) == null) { toast("Price needs to be a number, like 74"); return false; }
-        const row = { name, section: clean(fd.get("section")) || "Food", qty: isFinite(q) ? q : null, servings: clean(fd.get("servings")), price_cents: toCents(fd.get("price")), notes: clean(fd.get("notes")) };
+        if (clean(fd.get("price")) && toCents(fd.get("price")) == null) { toast("Use a price like 74, under $1M"); return false; }
+        const row = { name, section: clean(fd.get("section")) || "Food", qty: isFinite(q) && q >= 0 && q <= 100000 ? q : null, servings: clean(fd.get("servings")), price_cents: toCents(fd.get("price")), notes: clean(fd.get("notes")) };
         return isNew ? insert("menu", row) : update("menu", m.id, row);
       },
       del: isNew ? null : { label: "Delete", run: () => remove("menu", m.id) }
@@ -1129,7 +1140,7 @@ function expSheet(e) {
     {
       onDone: async fd => {
         const item = clean(fd.get("item")), c = toCents(fd.get("cost"));
-        if (!item || c == null) { toast("Add what it was and how much."); return false; }
+        if (!item || c == null) { toast(item && clean(fd.get("cost")) ? "Use a cost like 12.50, under $1M" : "Add what it was and how much."); return false; }
         const row = { item, cost_cents: c, person: clean(fd.get("person")) };
         return isNew ? insert("exp", row) : update("exp", e.id, row);
       },
@@ -1248,6 +1259,7 @@ function detailsSheet() {
     {
       onDone: async fd => {
         const name = clean(fd.get("name")); if (!name) { toast("The party needs a name."); return false; }
+        if (clean(fd.get("budget")) && toCents(fd.get("budget")) == null) { toast("Use a budget like 500, under $1M"); return false; }
         const ok = await updateEvent({ name, kind: clean(fd.get("kind")) || "Party", honoree: clean(fd.get("honoree")), event_date: clean(fd.get("event_date")), start_time: clean(fd.get("start_time")), end_time: clean(fd.get("end_time")), budget_cents: toCents(fd.get("budget")) });
         if (ok) log("updated the party details");
         return ok;
@@ -1585,7 +1597,7 @@ function onboardRender() {
   if (k === "look") styleShow();
   if (k === "checklist") obPickShow();
 }
-function obSave() { const f = $("#obForm"); if (!f) return; for (const n of OB_FIELDS) if (f.elements[n]) O.f[n] = f.elements[n].value; }
+function obSave() { const f = $("#obForm"); if (!f) return; clampForm(f); for (const n of OB_FIELDS) if (f.elements[n]) O.f[n] = f.elements[n].value; }
 function obGo(step) { O.step = step; onboardRender(); scrollTo(0, 0); }
 function obPick({ tpl = null, copy = null }) {
   const was = O.tpl;

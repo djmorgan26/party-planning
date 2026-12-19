@@ -183,7 +183,7 @@ function calendarFile(p: URLSearchParams): Response {
     `SUMMARY:${esc(title)}`,
     ...(loc ? [`LOCATION:${esc(loc)}`] : []),
     ...(note ? [`DESCRIPTION:${esc(note)}`] : []),
-    ...(/^https?:\/\//.test(link) ? [`URL:${link}`] : []),
+    ...(/^https?:\/\/[^\s"'<>]+$/.test(link) ? [`URL:${link}`] : []),  // no spaces or line breaks, which could add calendar lines
     "END:VEVENT", "END:VCALENDAR",
   ];
   const file = (title.replace(/[^\w ]+/g, "").trim().replace(/\s+/g, "-").slice(0, 60) || "party") + ".ics";
@@ -204,7 +204,10 @@ Deno.serve(async (req) => {
   if (canva) return expandCanva(canva);
   if (url.searchParams.has("ics")) return calendarFile(url.searchParams);
   const q = (url.searchParams.get("q") || "").trim().slice(0, 120);
-  const lat = url.searchParams.get("lat"), lon = url.searchParams.get("lon");
+  // a position only counts as two real coordinates; anything else searches without one
+  const coord = (k: string, lim: number) => { const v = url.searchParams.get(k); return v && /^-?\d{1,3}(\.\d+)?$/.test(v) && Math.abs(Number(v)) <= lim ? v : null; };
+  let lat = coord("lat", 90), lon = coord("lon", 180);
+  if (!lat || !lon) lat = lon = null;
   if (q.length < 3) return json({ places: [] });
   const tried: string[] = [];
   for (const [name, fn] of [["geoapify", geoapify], ["photon", photon]] as const) {

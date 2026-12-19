@@ -92,9 +92,9 @@ async function fillAndSubmit(t, values) {
 const pick = (arr, i) => arr.length ? arr[i % arr.length] : null;
 
 // ---------- arbitrary text, including things that would break HTML ----------
-const nasty = fc.constantFrom('<i class="pbt-inject">x</i>', '"><img class="pbt-inject" src=x>', "Mom's 'big' day & stuff", "  ", "😀🎉", "a".repeat(220), "Null", "undefined");
+const nasty = fc.constantFrom('<i class="pbt-inject">x</i>', '"><img class="pbt-inject" src=x>', "Mom's 'big' day & stuff", "  ", "😀🎉", "a".repeat(220), "🎈".repeat(2100), "Null", "undefined");  // the last long one passes every field's limit, so saves must cut it
 const text = fc.oneof(fc.string({ minLength: 1, maxLength: 30 }), nasty);
-const money = fc.oneof(fc.integer({ min: 0, max: 100000 }).map(c => (c / 100).toFixed(2)), fc.constantFrom("abc", "-5", "", "$12.50", "1,200"));
+const money = fc.oneof(fc.integer({ min: 0, max: 100000 }).map(c => (c / 100).toFixed(2)), fc.constantFrom("abc", "-5", "", "$12.50", "1,200", "2,000,000"));
 
 // ---------- Canva links people might paste, and the embed link each should save (null = refused) ----------
 const CANVA = [
@@ -373,6 +373,8 @@ async function runSequence(seq) {
       log.push(a.name);
       const wrote = t.fake.ctl.writes - before.writes;
       const p = checkRules(t, a);
+      // the app must never send a row the live database would refuse
+      t.fake.ctl.refused.splice(0).forEach(r => p.push(`sent a row the database would refuse (${r.replace(/\d+/g, "N").slice(0, 60)})`));
       // a successful change must leave a line in Recent activity
       if (a.mut && wrote > 0) {
         const logged = t.fake.db.activity.length - before.activity;
@@ -547,7 +549,8 @@ async function runNewFlow(plan) {
       if (!t.d.getElementById("toast").textContent.trim()) p.push("a missing name showed no message");
       plan.name = "Fallback party"; setField("name", plan.name); await next(); check();
     }
-    if (plan.backAt === 0) { await click(t, t.d.querySelector("[data-act=obback]")); steps.push("back"); if (h1() !== "The basics") p.push("Back didn't return to the basics"); else if (t.d.querySelector('#obForm [name="name"]').value !== plan.name) p.push("going back lost the party name"); await next(); }
+    // names are cut to 120 characters, like the database does
+    if (plan.backAt === 0) { await click(t, t.d.querySelector("[data-act=obback]")); steps.push("back"); if (h1() !== "The basics") p.push("Back didn't return to the basics"); else if (t.d.querySelector('#obForm [name="name"]').value !== [...plan.name].slice(0, 120).join("")) p.push("going back lost the party name"); await next(); }
     // theme and dress code
     if (h1() !== "Theme and dress code") p.push(`expected the theme step, got "${h1()}"`);
     if (tpl && tpl.dress_code && t.d.querySelector('#obForm [name="dress_code"]')?.value !== tpl.dress_code) p.push("the template's dress code isn't suggested");
