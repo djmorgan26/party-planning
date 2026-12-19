@@ -177,6 +177,27 @@ const actions = fc.oneof(
   fc.constant({ name: "open the needs-someone page from the checklist", run: async t => { await go(t, "checklist"); const a = t.d.querySelector("a.needbar"); if (a) await go(t, "claim"); } }),
   fc.constant({ name: "clear claim picks", run: async t => { await go(t, "claim"); await click(t, t.d.querySelector("[data-act=pickclear]")); } }),
   fc.constantFrom("guests", "more").map(v => ({ name: "open guest RSVP link from " + v, run: async t => { await go(t, v); await click(t, t.d.querySelector("[data-act=guestlink]")); } })),
+  fc.tuple(fc.option(fc.constantFrom("blush", "lavender", "sky", "sage", "butter", "peach", "champagne", "navy"), { nil: null }), fc.option(fc.constantFrom("rounded", "serif", "clean"), { nil: null }),
+    fc.option(fc.constantFrom("#000000", "#FFFFFF", "#F2E94E", "#1B4D3E", "#ff00aa", "#7a7a7a"), { nil: null }), fc.option(fc.constantFrom("#000000", "#FFFFFF", "#101820", "#fdf0f5"), { nil: null }), fc.boolean(), fc.boolean())
+    .map(([preset, font, accent, bg, reset, done]) => ({ name: `style preset=${preset} font=${font} accent=${accent} bg=${bg} reset=${reset} ${done ? "Done" : "Cancel"}`, mut: true, check: "style", done, run: async t => {
+      await go(t, "more"); await click(t, t.d.querySelector("[data-act=style]"));
+      if (!sheetOpen(t)) return;
+      if (preset) await click(t, t.d.querySelector(`[data-act=stylepick][data-v=${preset}]`));
+      if (font) await click(t, t.d.querySelector(`[data-act=stylefont][data-v=${font}]`));
+      for (const [id, v] of [["f-accent", accent], ["f-bg", bg]]) if (v) { const el = t.d.getElementById(id); el.value = v; el.dispatchEvent(new t.w.Event("input", { bubbles: true })); await settle(t.w); }
+      if (reset) await click(t, t.d.querySelector("[data-act=stylereset]"));
+      if (done) await fillAndSubmit(t, {}); else await click(t, t.d.querySelector("[data-act=close]"));
+    } })),
+  fc.constant({ name: "open colors from the theme sheet", run: async t => { await go(t, "home"); await click(t, t.d.querySelector("[data-act=look]")); await click(t, t.d.querySelector("#sheet [data-act=style]")); } }),
+  fc.constantFrom("photo", "nophoto", "bad").map(kind => ({ name: `another device sets the look (${kind})`, run: async t => {
+    const e = t.fake.db.events[0];
+    if (kind === "bad") e.look = { preset: "x</style><i class=pbt-inject>", accent: "red;--x:url(javascript:1)", bg: "#12", font: "<i class=pbt-inject>", photo: { a: 1 } };
+    else { e.look = { preset: null, accent: "#2E8B8B", bg: "#EEF6F6", font: "serif", photo: kind === "photo" ? "2026-12-19T10:00:00Z" : null };
+      t.fake.db.look_photos = kind === "photo" ? [{ event_id: "e1", photo: "data:image/jpeg;base64,QUJD" }] : []; }
+    await click(t, t.d.querySelector("[data-act=close]")); await click(t, t.d.querySelector("#viewer:not([hidden]) [data-act=closepin]")); await click(t, t.d.querySelector("#dview:not([hidden]) [data-act=closedesign]")); t.d.activeElement && t.d.activeElement.blur && t.d.activeElement.blur();
+    t.d.dispatchEvent(new t.w.Event("visibilitychange")); await tick(5); await settle(t.w);
+  } })),
+  fc.constant({ name: "remove the header photo", mut: true, run: async t => { await go(t, "more"); await click(t, t.d.querySelector("[data-act=style]")); if (!(await click(t, t.d.querySelector("[data-act=stylephotodel]")))) return click(t, t.d.querySelector("[data-act=close]")); await fillAndSubmit(t, {}); } }),
   fc.constant({ name: "next save fails", fail: true, run: async t => { t.fake.ctl.failNext = true; } }),
   fc.constant({ name: "cancel any sheet", run: async t => { await click(t, t.d.querySelector("[data-act=close]")); } })
 );
@@ -258,8 +279,29 @@ function checkRules(t, step) {
     if (n && (!b || !b.textContent.includes(String(n)))) problems.push(`${n} items picked but the claim button doesn't say ${n}`);
     if (!n && b) problems.push("claim button showing with nothing picked");
   }
+  // Colors and style: only checked values reach the page, text stays readable, and the photo matches the database
+  if (!sheetOpen(t)) {
+    const st = t.d.documentElement.style, e = db.events[0], look = e.look || null;
+    const rose = st.getPropertyValue("--rose"), ink = st.getPropertyValue("--rose-ink");
+    for (const k of ["--rose", "--rose-ink", "--petal", "--bg", "--sep", "--mute", "--ink"]) { const v = st.getPropertyValue(k); if (v && !/^#[0-9A-F]{6}$/i.test(v)) { problems.push(`color token ${k} holds ${v}`); break; } }
+    if (/[<>]|javascript|url\(/i.test(st.cssText)) problems.push("a saved look put unsafe text into the page styles");
+    const fancy = look && /^#[0-9A-F]{6}$/i.test(look.accent || "") && !(look.preset === "blush" && look.accent.toUpperCase() === "#E0607E" && (look.bg || "").toUpperCase() === "#F7F1F2" && look.font === "rounded");
+    if (fancy && !rose) problems.push("a saved look isn't applied");
+    if (!look && rose) problems.push("colors applied with no saved look");
+    if (ink && contrastRatio(ink, "#FFFFFF") < 4.5) problems.push(`accent text ${ink} is too faint on white`);
+    if (rose && contrastRatio(rose, "#FFFFFF") < 2.5) problems.push(`white button text on ${rose} is too faint`);
+    const bg = st.getPropertyValue("--bg"); if (bg && contrastRatio(bg, "#1D1A1C") < 12) problems.push(`background ${bg} is too dark for the light design`);
+    if ((t.w.location.hash || "#home") === "#home") {
+      const img = t.d.querySelector(".banner img"), row = db.look_photos.find(r => r.event_id === e.id);
+      const want = look && typeof look.photo === "string" && look.photo && row ? row.photo : null;
+      if (want && (!img || img.getAttribute("src") !== want)) problems.push("the header photo isn't shown on Home");
+      if (!want && img) problems.push("a header photo is shown that isn't saved");
+    }
+  }
   return problems;
 }
+const lumOf = h => { const c = [1, 3, 5].map(i => parseInt(h.slice(i, i + 2), 16) / 255).map(v => v <= .03928 ? v / 12.92 : ((v + .055) / 1.055) ** 2.4); return .2126 * c[0] + .7152 * c[1] + .0722 * c[2]; };
+const contrastRatio = (a, b) => { const x = lumOf(a), y = lumOf(b); return (Math.max(x, y) + .05) / (Math.min(x, y) + .05); };
 
 async function runSequence(seq) {
   const t = await boot();
@@ -303,6 +345,7 @@ async function runSequence(seq) {
         }
       }
       if (a.check === "cal") p.push(...calProblems(t, a.kind));
+      if (a.check === "style" && sheetOpen(t) && !before.failArmed) p.push("the colors sheet stayed open after " + (a.done ? "Done" : "Cancel"));
       if (a.check === "claim" && t.claim && t.claim.ids.length && t.claim.who && !before.failArmed) {
         const wrong = t.claim.ids.map(id => t.fake.db.items.find(i => i.id === id)).filter(i => i && i.assignee !== t.claim.who);
         if (wrong.length) p.push(`claimed ${t.claim.ids.length} items for ${t.claim.who} but ${wrong.length} ended up with someone else`);
