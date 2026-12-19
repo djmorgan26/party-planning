@@ -1,8 +1,66 @@
 # Party Planner
 
-A phone-first party planning app (checklist, guests, menu, activities, ideas, budget) for small groups of helpers.
+A party-planning app for a small group of helpers. Built first for Ashleigh's "Locally Grown" baby shower (Sunday, March 21, 2027), it works for any number of parties from the same site.
 
-- Static site: index.html, app.css, app.js. No build step.
-- Data: Supabase project "party-planner". Settings in config.js.
-- Access: each event has a secret share key. Open /?k=KEY. Row-level security only returns that event's rows.
-- Hosting: Vercel. Pushing to main deploys.
+**Live:** https://ashleighs-parties.vercel.app
+**Baby shower:** https://ashleighs-parties.vercel.app/?k=GROWN7
+
+## What it does
+
+- **Home:** countdown ring, date, venue with a map, theme and dress code, what's due next, your list, what still needs someone, and recent activity.
+- **Checklist:** To buy, To do and To bring lists, grouped by section. Items have an owner, a due time ("Night before", a calendar date and time, or "Early March"), a store, a link and a cost. Anyone can claim an item.
+- **Guests:** RSVPs and notes.
+- **Menu:** food and drinks by section.
+- **Activities:** an order-of-the-day timeline next to activity cards (timing, description, tags, helper, "I'll help").
+- **Ideas:** Pinterest boards shown as an in-app feed you can scroll and heart, plus saved pins.
+- **Budget:** expenses against an optional budget.
+- **Parties:** create a new party (optionally copying lists, activities and menu from another one), switch between parties, and share a link or a 6-letter code.
+
+Every change is written to the party's Recent activity with the name of the person who made it.
+
+## How access works
+
+There are no accounts. Each party has a secret 24-character share key and a short 6-letter code. Opening `/?k=<key or code>` stores it in the browser and sends it on every request as the `x-event-key` header. Row-level security in Supabase only returns, and only lets you change, rows for the party whose key or code you sent. Anyone with the link can view and edit that party, and nothing else.
+
+## Stack
+
+| Part | What it is |
+|---|---|
+| Front end | Static `index.html`, `app.css`, `app.js`, `config.js`. Plain JavaScript, no framework, no build step. |
+| Database | Supabase project `party-planner` (ref `xnyrsyxxkzdyllamqjbx`, us-east-1). Schema snapshot in `supabase/schema.sql`. |
+| Server helpers | Supabase Edge Function `places` (`supabase/functions/places/index.ts`): venue search, static map images, Pinterest short-link expansion and public board pins. Uses Geoapify's free tier; the key is the `GEOAPIFY_KEY` function secret. |
+| Hosting | Vercel project `party-planner`. Every push to `main` deploys to production in about 30 seconds. `.vercelignore` keeps tests, docs and `supabase/` off the site. |
+
+## Run it locally
+
+No install is needed for the app itself:
+
+```sh
+python3 -m http.server 8000
+# open http://localhost:8000/?k=GROWN7
+```
+
+This talks to the real database, so changes you make are real. Use a test party (create one from the party menu) rather than the baby shower.
+
+## Tests
+
+Property-based tests throw random input at the app and check rules that must always hold. See `tests/README.md`.
+
+```sh
+cd tests && npm install
+node run.js 300                 # random user sessions against a fake in-memory database
+python3 layout.py 150           # random screen sizes and pages in real Chrome (needs playwright + hypothesis)
+```
+
+Run both before pushing a UI change.
+
+## Changing the database
+
+1. Apply a migration (Supabase dashboard, CLI or MCP).
+2. Keep row-level security on any new table, using `private.can_access_event(event_id)` like the others.
+3. If `create_event` should copy the new data into a copied party, update that function too.
+4. Refresh `supabase/schema.sql`.
+
+## Docs for coding agents
+
+`AGENTS.md` has the conventions, file map and checks to run. `CLAUDE.md` points to it.

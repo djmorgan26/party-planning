@@ -1,0 +1,74 @@
+# AGENTS.md
+
+Guidance for coding agents working on Party Planner. Read `README.md` first for what the app is and how access works.
+
+## Ground rules
+
+- **Production is `main`.** Every push to `main` deploys to https://ashleighs-parties.vercel.app within about 30 seconds, and real people use it. Don't push work that hasn't passed the tests below.
+- **The database is live.** The Supabase project `xnyrsyxxkzdyllamqjbx` holds the real baby shower (code `GROWN7`). Never edit or delete its rows to test something. Create a throwaway party from the party menu, and delete it afterwards only if the owner says to.
+- **No build step, no framework.** Keep it plain HTML, CSS and JavaScript loaded straight from `index.html`. Don't add bundlers, npm runtime dependencies or TypeScript to the front end. The only external script is supabase-js from a CDN.
+- **No secrets in the repo.** `config.js` holds only the Supabase URL and the publishable key, which is safe in the browser because every table is locked by row-level security. Server keys (like `GEOAPIFY_KEY`) live as Edge Function secrets.
+- **Real data only.** Never ship mock or sample data in the UI. Empty states should invite the next action instead ("No activities yet. Tap + to add a game or station.").
+
+## File map
+
+| File | What's in it |
+|---|---|
+| `index.html` | Shell: app root, the bottom sheet, the pin viewer, script tags. |
+| `config.js` | Public Supabase URL and publishable key. |
+| `app.js` | The whole app, in sections marked `/* ---------- Name ---------- */`: access key, state, dates, icons, shell, item cells, views, venue, activities, sheets, data writes, sheet builders, events (click/change handlers), keeping in sync, Pinterest, start. |
+| `app.css` | All styles. Design tokens are in `:root`. |
+| `supabase/schema.sql` | Snapshot of tables, constraints, functions and RLS policies. Reference only; refresh it after any migration. |
+| `supabase/functions/places/index.ts` | Edge Function: `?q=` venue search, `?map=` static map PNG, `?expand=` pin.it links, `?board=` public Pinterest board pins. Deployed with `verify_jwt` off. |
+| `tests/run.js`, `tests/fake-supabase.js` | Random user sessions (fast-check + jsdom) against an in-memory fake of the Supabase client. |
+| `tests/layout.py` | Random screen sizes and pages in real Chrome (Hypothesis + Playwright). |
+
+## How the code works
+
+- **State:** `S` holds the loaded party (`S.event`) and its rows: `helpers`, `items`, `guests`, `menu`, `acts`, `exp`, `insp`, `log`, `loves`. `TABLES` maps those keys to table names. `loadAll()` fetches everything; `refresh()` reloads every 30 seconds and when the tab becomes visible, but never while a sheet or input is open.
+- **Rendering:** `render()` rebuilds the current view from `S` as an HTML string. Views are functions in `VIEWS` (`home`, `checklist`, `guests`, `more`, `menu`, `activities`, `ideas`, `budget`), routed by the URL hash. Use `page(title, body, { left, right })`, `group(header, cells, footer)` and `emptyCell(title, hint)` for layout.
+- **Escaping:** every piece of user text goes through `esc()` before it goes into HTML. No exceptions; the tests inject HTML and fail if it renders.
+- **Actions:** one delegated click handler switches on `data-act` (with `data-id` / `data-v`). Add a `case` there instead of attaching listeners to elements. Form `change` events are handled in the same section.
+- **Sheets:** `openSheet(title, body, { onDone, del })` opens the iOS-style bottom sheet. Build fields with `box()`, `fld()`, `sel()` and `area()`. `onDone(formData)` returns `true` to close or `false` to stay open (after a `toast()` explaining why).
+- **Writes:** use `insert(key, row)`, `update(key, id, patch)`, `remove(key, id)` and `updateEvent(patch)`. They update `S` optimistically, roll back and toast on failure.
+- **Activity log:** every change a person makes must call `log("…")` with a short past-tense phrase ("added Napkins", "set the dress code to Cocktail"). The tests check that each saved change appears in Recent activity.
+- **Who's using it:** the person's name is kept per party in local storage as `pp-me:<event_id>`. The list of parties this browser knows is `pp-parties`. Read and write local storage only through the `store` wrapper, which survives private browsing.
+- **Access:** the client sends the share key or code as the `x-event-key` header. RLS uses `private.event_matches(share_key, code)` on `events` and `private.can_access_event(event_id)` everywhere else. New parties are made with the `create_event` RPC (security definer), and claims with `claim_item`.
+
+## Database changes
+
+1. Apply a migration with a descriptive snake_case name.
+2. Every new table gets `event_id uuid not null references events(id) on delete cascade`, RLS enabled, and an `"event members"` policy using `private.can_access_event(event_id)` for both `using` and `with check`.
+3. Add length limits (`check (char_length(x) <= N)`) on free-text columns, and clamp the same length in the client.
+4. If a copied party should carry the new data, update `create_event` to copy it.
+5. Add the table to `TABLES`, `S`, `loadAll()` and `tests/fake-supabase.js`.
+6. Regenerate `supabase/schema.sql` from the live database.
+
+## Design rules
+
+The look is iOS: light, soft blush pinks, rounded type, grouped white cells on a warm pink-grey background. The owner rejected bold dark green and anything that looks generic or "vibe coded".
+
+- Use the tokens in `:root` (`--rose`, `--rose-ink`, `--petal`, `--sage`, `--ink`, `--mute`, `--sep`). It's light-only on purpose.
+- It must look right on a phone (from 320px wide) and on a computer. Phones get the bottom tab bar; at 1000px and up the sidebar replaces it.
+- Keep sheets calm. Show the basics first and tuck optional fields behind a link (see "Add a store, link or cost" in the item sheet). Prefer native controls (`<select>`, `type="date"`, `type="time"`) so phones show their own pickers.
+- Tap targets are at least 32px tall on phones; the layout tests enforce it.
+- Write copy in plain sentence case from the guest's point of view. Buttons say what they do.
+
+## Checks before you push
+
+```sh
+node --check app.js
+cd tests && npm install         # first time only
+node run.js 300                 # must print "Distinct problems: 0"
+CHROME_PATH=/path/to/chrome python3 layout.py 150   # must print "Distinct layout problems: 0"
+```
+
+When you add a feature, add actions for it to `run.js` (and a view or sheet to `layout.py` if it adds UI) so the random tests exercise it. Then look at it yourself: take a phone-width (390px) and a desktop (1280px) screenshot and fix anything crowded, clipped or misaligned.
+
+After pushing, open the live site with `?k=<test party code>` and confirm the change is there (Vercel takes about 30 seconds).
+
+## Owner preferences
+
+- Requirements and tests are always named in plain language, never by ID alone.
+- Don't hardcode values that change in real life (dates, prices, board pins); fetch them or store them in the database.
+- Delete code and data that aren't used.

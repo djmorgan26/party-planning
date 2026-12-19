@@ -1,0 +1,196 @@
+-- Party Planner database schema (Supabase project xnyrsyxxkzdyllamqjbx).
+-- Reference snapshot generated from the live database. Change the schema with a migration,
+-- then refresh this file. Tables, constraints, indexes, functions, row-level security policies.
+
+create schema if not exists private;
+
+-- Tables
+create table public.activities (id uuid not null default gen_random_uuid(), event_id uuid not null, title text not null, description text, timing text, helper text, needs_helper boolean not null default false, sort integer not null default 0, tags text[] not null default '{}'::text[]);
+
+create table public.activity (id uuid not null default gen_random_uuid(), event_id uuid not null, actor text, text text not null, created_at timestamp with time zone not null default now());
+
+create table public.events (id uuid not null default gen_random_uuid(), share_key text not null default replace(replace(rtrim(encode(gen_random_bytes(18), 'base64'::text), '='::text), '+'::text, '-'::text), '/'::text, '_'::text), name text not null, kind text not null default 'Party'::text, honoree text, event_date date, start_time time without time zone, venue text, budget_cents integer, notes text, created_at timestamp with time zone not null default now(), code text not null default private.new_code(), venue_address text, venue_lat double precision, venue_lng double precision, theme text, dress_code text);
+
+create table public.expenses (id uuid not null default gen_random_uuid(), event_id uuid not null, item text not null, person text, cost_cents integer not null, created_at timestamp with time zone not null default now());
+
+create table public.guests (id uuid not null default gen_random_uuid(), event_id uuid not null, first_name text not null, last_name text, likely text, rsvp text, notes text, sort integer not null default 0);
+
+create table public.helpers (id uuid not null default gen_random_uuid(), event_id uuid not null, name text not null, is_owner boolean not null default false, sort integer not null default 0);
+
+create table public.inspiration (id uuid not null default gen_random_uuid(), event_id uuid not null, url text not null, caption text, sort integer not null default 0, created_at timestamp with time zone not null default now());
+
+create table public.items (id uuid not null default gen_random_uuid(), event_id uuid not null, list text not null, category text, title text not null, assignee text, timing text, done boolean not null default false, store text, link text, cost_cents integer, sort integer not null default 0, updated_at timestamp with time zone not null default now(), due_date date, due_time time without time zone);
+
+create table public.menu_items (id uuid not null default gen_random_uuid(), event_id uuid not null, section text not null, name text not null, qty numeric, servings text, price_cents integer, notes text, sort integer not null default 0);
+
+create table public.pin_loves (id uuid not null default gen_random_uuid(), event_id uuid not null, pin_id text not null, who text not null, created_at timestamp with time zone not null default now());
+
+-- Constraints (pk, fk, checks)
+-- PRIMARY KEY (id)  -- events events_pkey
+-- UNIQUE (share_key)  -- events events_share_key_key
+-- PRIMARY KEY (id)  -- helpers helpers_pkey
+-- FOREIGN KEY (event_id) REFERENCES events(id) ON DELETE CASCADE  -- helpers helpers_event_id_fkey
+-- CHECK ((list = ANY (ARRAY['buy'::text, 'do'::text, 'bring'::text])))  -- items items_list_check
+-- PRIMARY KEY (id)  -- items items_pkey
+-- FOREIGN KEY (event_id) REFERENCES events(id) ON DELETE CASCADE  -- items items_event_id_fkey
+-- CHECK ((likely = ANY (ARRAY['Yes'::text, 'Maybe'::text, 'No'::text])))  -- guests guests_likely_check
+-- CHECK ((rsvp = ANY (ARRAY['Yes'::text, 'No'::text])))  -- guests guests_rsvp_check
+-- PRIMARY KEY (id)  -- guests guests_pkey
+-- FOREIGN KEY (event_id) REFERENCES events(id) ON DELETE CASCADE  -- guests guests_event_id_fkey
+-- PRIMARY KEY (id)  -- menu_items menu_items_pkey
+-- FOREIGN KEY (event_id) REFERENCES events(id) ON DELETE CASCADE  -- menu_items menu_items_event_id_fkey
+-- PRIMARY KEY (id)  -- activities activities_pkey
+-- FOREIGN KEY (event_id) REFERENCES events(id) ON DELETE CASCADE  -- activities activities_event_id_fkey
+-- CHECK ((cost_cents >= 0))  -- expenses expenses_cost_cents_check
+-- PRIMARY KEY (id)  -- expenses expenses_pkey
+-- FOREIGN KEY (event_id) REFERENCES events(id) ON DELETE CASCADE  -- expenses expenses_event_id_fkey
+-- CHECK ((url ~~ 'https://%'::text))  -- inspiration inspiration_url_check
+-- PRIMARY KEY (id)  -- inspiration inspiration_pkey
+-- FOREIGN KEY (event_id) REFERENCES events(id) ON DELETE CASCADE  -- inspiration inspiration_event_id_fkey
+-- UNIQUE (code)  -- events events_code_key
+-- CHECK ((length(text) <= 200))  -- activity activity_text_check
+-- PRIMARY KEY (id)  -- activity activity_pkey
+-- FOREIGN KEY (event_id) REFERENCES events(id) ON DELETE CASCADE  -- activity activity_event_id_fkey
+-- CHECK (((venue_lat >= ('-90'::integer)::double precision) AND (venue_lat <= (90)::double precision)))  -- events events_venue_lat_check
+-- CHECK (((venue_lng >= ('-180'::integer)::double precision) AND (venue_lng <= (180)::double precision)))  -- events events_venue_lng_check
+-- CHECK ((length(pin_id) <= 40))  -- pin_loves pin_loves_pin_id_check
+-- CHECK (((length(who) >= 1) AND (length(who) <= 60)))  -- pin_loves pin_loves_who_check
+-- PRIMARY KEY (id)  -- pin_loves pin_loves_pkey
+-- UNIQUE (event_id, pin_id, who)  -- pin_loves pin_loves_event_id_pin_id_who_key
+-- FOREIGN KEY (event_id) REFERENCES events(id) ON DELETE CASCADE  -- pin_loves pin_loves_event_id_fkey
+-- CHECK ((char_length(theme) <= 120))  -- events events_theme_len
+-- CHECK ((char_length(dress_code) <= 120))  -- events events_dress_len
+
+-- Indexes
+CREATE UNIQUE INDEX events_code_key ON public.events USING btree (code);
+CREATE UNIQUE INDEX events_share_key_key ON public.events USING btree (share_key);
+CREATE INDEX helpers_event_id_idx ON public.helpers USING btree (event_id);
+CREATE INDEX guests_event_id_idx ON public.guests USING btree (event_id);
+CREATE INDEX menu_items_event_id_idx ON public.menu_items USING btree (event_id);
+CREATE INDEX expenses_event_id_idx ON public.expenses USING btree (event_id);
+CREATE INDEX inspiration_event_id_idx ON public.inspiration USING btree (event_id);
+CREATE INDEX activities_event_id_idx ON public.activities USING btree (event_id);
+CREATE INDEX activity_event_id_created_at_idx ON public.activity USING btree (event_id, created_at DESC);
+CREATE UNIQUE INDEX pin_loves_event_id_pin_id_who_key ON public.pin_loves USING btree (event_id, pin_id, who);
+CREATE INDEX pin_loves_event_id_idx ON public.pin_loves USING btree (event_id);
+CREATE INDEX items_event_id_idx ON public.items USING btree (event_id);
+
+-- Functions
+-- private.event_matches
+CREATE OR REPLACE FUNCTION private.event_matches(share_key text, code text)
+ RETURNS boolean
+ LANGUAGE sql
+ STABLE
+ SET search_path TO ''
+AS $function$
+  select length(public.request_event_key()) >= 6
+     and (share_key = public.request_event_key() or code = upper(public.request_event_key()))
+$function$
+;
+
+-- private.can_access_event
+CREATE OR REPLACE FUNCTION private.can_access_event(eid uuid)
+ RETURNS boolean
+ LANGUAGE sql
+ STABLE SECURITY DEFINER
+ SET search_path TO ''
+AS $function$
+  select exists (select 1 from public.events e where e.id = eid and private.event_matches(e.share_key, e.code))
+$function$
+;
+
+-- public.touch_updated_at
+CREATE OR REPLACE FUNCTION public.touch_updated_at()
+ RETURNS trigger
+ LANGUAGE plpgsql
+ SET search_path TO ''
+AS $function$
+begin new.updated_at = now(); return new; end $function$
+;
+
+-- public.request_event_key
+CREATE OR REPLACE FUNCTION public.request_event_key()
+ RETURNS text
+ LANGUAGE sql
+ STABLE
+ SET search_path TO ''
+AS $function$
+  select coalesce((current_setting('request.headers', true))::json ->> 'x-event-key', '')
+$function$
+;
+
+-- public.claim_item
+CREATE OR REPLACE FUNCTION public.claim_item(item_id uuid, who text)
+ RETURNS boolean
+ LANGUAGE plpgsql
+ SET search_path TO ''
+AS $function$
+declare n int;
+begin
+  update public.items set assignee = who where id = item_id and (assignee is null or assignee = '');
+  get diagnostics n = row_count;
+  return n = 1;
+end $function$
+;
+
+-- private.new_code
+CREATE OR REPLACE FUNCTION private.new_code()
+ RETURNS text
+ LANGUAGE plpgsql
+ SET search_path TO ''
+AS $function$
+declare a text := 'ABCDEFGHJKMNPQRSTUVWXYZ23456789'; c text; i int;
+begin
+  loop
+    c := '';
+    for i in 1..6 loop c := c || substr(a, 1 + floor(random() * length(a))::int, 1); end loop;
+    exit when not exists (select 1 from public.events where code = c);
+  end loop;
+  return c;
+end $function$
+;
+
+-- public.create_event
+CREATE OR REPLACE FUNCTION public.create_event(p_name text, p_kind text, p_honoree text, p_date date, p_copy_from text, p_creator text)
+ RETURNS TABLE(share_key text, code text)
+ LANGUAGE plpgsql
+ SECURITY DEFINER
+ SET search_path TO ''
+AS $function$
+declare e public.events; src uuid;
+begin
+  if coalesce(trim(p_name), '') = '' then raise exception 'name required'; end if;
+  insert into public.events(name, kind, honoree, event_date)
+    values (trim(p_name), coalesce(nullif(trim(p_kind), ''), 'Party'), nullif(trim(p_honoree), ''), p_date)
+    returning * into e;
+  if coalesce(p_copy_from, '') <> '' then
+    select id into src from public.events s where s.share_key = p_copy_from or s.code = upper(p_copy_from);
+  end if;
+  if src is not null then
+    insert into public.helpers(event_id, name, is_owner, sort) select e.id, name, is_owner, sort from public.helpers where event_id = src;
+    insert into public.items(event_id, list, category, title, timing, store, link, sort)
+      select e.id, list, category, title, timing, store, link, sort from public.items where event_id = src;
+    insert into public.activities(event_id, title, description, timing, needs_helper, sort, tags)
+      select e.id, title, description, timing, needs_helper, sort, tags from public.activities where event_id = src;
+    insert into public.menu_items(event_id, section, name, qty, servings, notes, sort)
+      select e.id, section, name, qty, servings, notes, sort from public.menu_items where event_id = src;
+  elsif coalesce(trim(p_creator), '') <> '' then
+    insert into public.helpers(event_id, name, is_owner, sort) values (e.id, trim(p_creator), true, 0);
+  end if;
+  return query select e.share_key, e.code;
+end $function$
+;
+
+-- Row-level security (enabled on every table)
+create policy "edit own event" on public.events for UPDATE to anon,authenticated using (private.event_matches(share_key, code)) with check (private.event_matches(share_key, code));
+create policy "read own event" on public.events for SELECT to anon,authenticated using (private.event_matches(share_key, code));
+create policy "event members" on public.helpers for ALL to anon,authenticated using (private.can_access_event(event_id)) with check (private.can_access_event(event_id));
+create policy "event members" on public.guests for ALL to anon,authenticated using (private.can_access_event(event_id)) with check (private.can_access_event(event_id));
+create policy "event members" on public.menu_items for ALL to anon,authenticated using (private.can_access_event(event_id)) with check (private.can_access_event(event_id));
+create policy "event members" on public.expenses for ALL to anon,authenticated using (private.can_access_event(event_id)) with check (private.can_access_event(event_id));
+create policy "event members" on public.inspiration for ALL to anon,authenticated using (private.can_access_event(event_id)) with check (private.can_access_event(event_id));
+create policy "event members" on public.activities for ALL to anon,authenticated using (private.can_access_event(event_id)) with check (private.can_access_event(event_id));
+create policy "event members add" on public.activity for INSERT to anon,authenticated using (true) with check (private.can_access_event(event_id));
+create policy "event members read" on public.activity for SELECT to anon,authenticated using (private.can_access_event(event_id));
+create policy "event members" on public.pin_loves for ALL to anon,authenticated using (private.can_access_event(event_id)) with check (private.can_access_event(event_id));
+create policy "event members" on public.items for ALL to anon,authenticated using (private.can_access_event(event_id)) with check (private.can_access_event(event_id));
