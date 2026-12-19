@@ -11,11 +11,11 @@ create table public.activity (id uuid not null default gen_random_uuid(), event_
 
 create table public.designs (id uuid not null default gen_random_uuid(), event_id uuid not null, title text not null, url text not null, sort integer not null default 0, created_at timestamp with time zone not null default now());
 
-create table public.events (id uuid not null default gen_random_uuid(), share_key text not null default replace(replace(rtrim(encode(gen_random_bytes(18), 'base64'::text), '='::text), '+'::text, '-'::text), '/'::text, '_'::text), name text not null, kind text not null default 'Party'::text, honoree text, event_date date, start_time time without time zone, venue text, budget_cents integer, notes text, created_at timestamp with time zone not null default now(), code text not null default private.new_code(), venue_address text, venue_lat double precision, venue_lng double precision, theme text, dress_code text, end_time time without time zone);
+create table public.events (id uuid not null default gen_random_uuid(), share_key text not null default replace(replace(rtrim(encode(gen_random_bytes(18), 'base64'::text), '='::text), '+'::text, '-'::text), '/'::text, '_'::text), name text not null, kind text not null default 'Party'::text, honoree text, event_date date, start_time time without time zone, venue text, budget_cents integer, notes text, created_at timestamp with time zone not null default now(), code text not null default private.new_code(), venue_address text, venue_lat double precision, venue_lng double precision, theme text, dress_code text, end_time time without time zone, guest_code text not null default private.new_code());
 
 create table public.expenses (id uuid not null default gen_random_uuid(), event_id uuid not null, item text not null, person text, cost_cents integer not null, created_at timestamp with time zone not null default now());
 
-create table public.guests (id uuid not null default gen_random_uuid(), event_id uuid not null, first_name text not null, last_name text, likely text, rsvp text, notes text, sort integer not null default 0);
+create table public.guests (id uuid not null default gen_random_uuid(), event_id uuid not null, first_name text not null, last_name text, likely text, rsvp text, notes text, sort integer not null default 0, guest_note text);
 
 create table public.helpers (id uuid not null default gen_random_uuid(), event_id uuid not null, name text not null, is_owner boolean not null default false, sort integer not null default 0);
 
@@ -49,6 +49,8 @@ create table public.pin_loves (id uuid not null default gen_random_uuid(), event
 -- CHECK ((url ~~ 'https://%'::text))  -- inspiration inspiration_url_check
 -- PRIMARY KEY (id)  -- inspiration inspiration_pkey
 -- FOREIGN KEY (event_id) REFERENCES events(id) ON DELETE CASCADE  -- inspiration inspiration_event_id_fkey
+-- UNIQUE (guest_code)  -- events events_guest_code_key
+-- CHECK ((char_length(guest_note) <= 300))  -- guests guests_guest_note_len
 -- UNIQUE (code)  -- events events_code_key
 -- CHECK ((length(text) <= 200))  -- activity activity_text_check
 -- PRIMARY KEY (id)  -- activity activity_pkey
@@ -151,7 +153,7 @@ begin
   loop
     c := '';
     for i in 1..6 loop c := c || substr(a, 1 + floor(random() * length(a))::int, 1); end loop;
-    exit when not exists (select 1 from public.events where code = c);
+    exit when not exists (select 1 from public.events where code = c or guest_code = c);
   end loop;
   return c;
 end $function$
@@ -189,6 +191,71 @@ begin
   return query select e.share_key, e.code;
 end $function$
 ;
+
+-- Guest RSVP link (/?g=<guest_code>). Guests never read tables: these three functions are all they can call.
+-- public.guest_party
+CREATE OR REPLACE FUNCTION public.guest_party(p_code text)
+ RETURNS json
+ LANGUAGE sql
+ STABLE SECURITY DEFINER
+ SET search_path TO ''
+AS $function$
+  select json_build_object('name', e.name, 'kind', e.kind, 'honoree', e.honoree, 'event_date', e.event_date, 'start_time', e.start_time, 'end_time', e.end_time,
+    'venue', e.venue, 'venue_address', e.venue_address, 'venue_lat', e.venue_lat, 'venue_lng', e.venue_lng,
+    'theme', e.theme, 'dress_code', e.dress_code)
+  from public.events e where e.guest_code = upper(trim(p_code)) and length(trim(p_code)) >= 6
+$function$
+;
+
+-- public.guest_lookup
+CREATE OR REPLACE FUNCTION public.guest_lookup(p_code text, p_name text)
+ RETURNS TABLE(id uuid, name text, rsvp text)
+ LANGUAGE plpgsql
+ STABLE SECURITY DEFINER
+ SET search_path TO ''
+AS $function$
+declare eid uuid; q text := lower(regexp_replace(trim(coalesce(p_name, '')), '\s+', ' ', 'g')); w text;
+begin
+  select e.id into eid from public.events e where e.guest_code = upper(trim(p_code)) and length(trim(p_code)) >= 6;
+  if eid is null or char_length(q) < 2 or char_length(q) > 80 then return; end if;
+  w := split_part(q, ' ', 1);
+  return query
+    select g.id, g.first_name || coalesce(' ' || left(nullif(trim(g.last_name), ''), 1) || '.', ''), g.rsvp
+    from public.guests g
+    where g.event_id = eid and (
+      lower(trim(g.first_name)) in (q, w)
+      or lower(trim(g.first_name || ' ' || coalesce(g.last_name, ''))) = q
+      or (char_length(w) >= 3 and lower(trim(g.first_name)) like replace(replace(replace(w, '\', '\\'), '%', '\%'), '_', '\_') || '%'))
+    order by g.first_name, g.last_name
+    limit 8;
+end $function$
+;
+
+-- public.guest_rsvp
+CREATE OR REPLACE FUNCTION public.guest_rsvp(p_code text, p_guest_id uuid, p_rsvp text, p_note text)
+ RETURNS text
+ LANGUAGE plpgsql
+ SECURITY DEFINER
+ SET search_path TO ''
+AS $function$
+declare e public.events; g public.guests; n text := nullif(trim(coalesce(p_note, '')), ''); who text; msg text;
+begin
+  select * into e from public.events where guest_code = upper(trim(p_code)) and length(trim(p_code)) >= 6;
+  if e.id is null then raise exception 'party not found'; end if;
+  if e.event_date is not null and e.event_date < current_date then raise exception 'rsvp closed'; end if;
+  if p_rsvp not in ('Yes', 'No') then raise exception 'bad rsvp'; end if;
+  if char_length(n) > 300 then n := left(n, 300); end if;
+  select * into g from public.guests where id = p_guest_id and event_id = e.id;
+  if g.id is null then raise exception 'guest not found'; end if;
+  update public.guests set rsvp = p_rsvp, guest_note = coalesce(n, guest_note) where id = g.id;
+  who := trim(g.first_name || ' ' || coalesce(g.last_name, ''));
+  msg := case when g.rsvp is null then 'RSVP''d: ' when g.rsvp = p_rsvp then 'confirmed their RSVP: ' else 'changed their RSVP to ' end
+    || case when p_rsvp = 'Yes' then 'coming' else 'can''t come' end || case when n is not null then ', with a note' else '' end;
+  insert into public.activity(event_id, actor, text) values (e.id, left(who, 120), msg);
+  return p_rsvp;
+end $function$
+;
+-- Execute on the three guest functions is granted to anon and authenticated only.
 
 -- Row-level security (enabled on every table)
 create policy "edit own event" on public.events for UPDATE to anon,authenticated using (private.event_matches(share_key, code)) with check (private.event_matches(share_key, code));

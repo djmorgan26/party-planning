@@ -5,15 +5,18 @@ function makeFake(seed) {
   for (const t of ["events", "helpers", "items", "guests", "menu_items", "activities", "expenses", "inspiration", "designs", "activity", "pin_loves"]) db[t] = db[t] || [];
   let n = 1;
   const id = () => "id" + (n++);
-  const ctl = { failNext: false, writes: 0, navigatedTo: null };
+  const ctl = { failNext: false, writes: 0, navigatedTo: null, tableCalls: 0 };
   // Mirrors the live database's check constraints, so the tests catch rows it would refuse.
   const CHECKS = {
     designs: r => typeof r.title === "string" && r.title.length >= 1 && [...r.title].length <= 80 &&
-      typeof r.url === "string" && r.url.length <= 500 && /^https:\/\/www\.canva\.com\/design\/[A-Za-z0-9_-]+\/[A-Za-z0-9_-]+\/view\?embed$/.test(r.url)
+      typeof r.url === "string" && r.url.length <= 500 && /^https:\/\/www\.canva\.com\/design\/[A-Za-z0-9_-]+\/[A-Za-z0-9_-]+\/view\?embed$/.test(r.url),
+    guests: r => r.guest_note == null || [...r.guest_note].length <= 300,
+    activity: r => typeof r.text === "string" && r.text.length >= 1
   };
   const refused = { data: null, error: { message: "violates check constraint" } };
   const fail = () => { if (ctl.failNext) { ctl.failNext = false; return { data: null, error: { message: "injected failure" } }; } return null; };
   function from(t) {
+    ctl.tableCalls++;
     if (!db[t]) db[t] = [];
     const q = { t, filters: [], ord: null, lim: null, op: "select", payload: null, wantRow: false };
     const run = () => {
@@ -58,6 +61,32 @@ function makeFake(seed) {
       if (!it || it.assignee) return Promise.resolve({ data: false, error: null });
       it.assignee = args.who; ctl.writes++;
       return Promise.resolve({ data: true, error: null });
+    }
+    // Guest RSVP functions, mirroring the SQL in supabase/schema.sql
+    const guestEvent = code => db.events.find(e => e.guest_code && String(code || "").trim().length >= 6 && e.guest_code === String(code).trim().toUpperCase());
+    if (name === "guest_party") {
+      const e = guestEvent(args.p_code); if (!e) return Promise.resolve({ data: null, error: null });
+      const pick = ["name", "kind", "honoree", "event_date", "start_time", "end_time", "venue", "venue_address", "venue_lat", "venue_lng", "theme", "dress_code"];
+      return Promise.resolve({ data: Object.fromEntries(pick.map(k => [k, e[k] ?? null])), error: null });
+    }
+    if (name === "guest_lookup") {
+      const e = guestEvent(args.p_code), q = String(args.p_name || "").trim().replace(/\s+/g, " ").toLowerCase(), w = q.split(" ")[0];
+      if (!e || q.length < 2 || q.length > 80) return Promise.resolve({ data: [], error: null });
+      const rows = db.guests.filter(g => g.event_id === e.id).filter(g => {
+        const f = g.first_name.trim().toLowerCase(), full = (g.first_name + " " + (g.last_name || "")).trim().toLowerCase();
+        return f === q || f === w || full === q || (w.length >= 3 && f.startsWith(w));
+      }).slice(0, 8).map(g => ({ id: g.id, name: g.first_name + (g.last_name && g.last_name.trim() ? " " + g.last_name.trim()[0] + "." : ""), rsvp: g.rsvp }));
+      return Promise.resolve({ data: rows, error: null });
+    }
+    if (name === "guest_rsvp") {
+      const e = guestEvent(args.p_code);
+      const g = e && db.guests.find(x => x.id === args.p_guest_id && x.event_id === e.id);
+      if (!g || !["Yes", "No"].includes(args.p_rsvp)) return Promise.resolve({ data: null, error: { message: "refused" } });
+      const note = args.p_note && args.p_note.trim() ? [...args.p_note.trim()].slice(0, 300).join("") : null;
+      const msg = (g.rsvp == null ? "RSVP'd: " : g.rsvp === args.p_rsvp ? "confirmed their RSVP: " : "changed their RSVP to ") + (args.p_rsvp === "Yes" ? "coming" : "can't come") + (note ? ", with a note" : "");
+      g.rsvp = args.p_rsvp; if (note) g.guest_note = note; ctl.writes++;
+      db.activity.push({ id: id(), event_id: e.id, actor: (g.first_name + " " + (g.last_name || "")).trim(), text: msg, created_at: new Date(Date.now() + n).toISOString() });
+      return Promise.resolve({ data: args.p_rsvp, error: null });
     }
     if (name === "create_event") return Promise.resolve({ data: [{ code: "NEW123", share_key: "x".repeat(24) }], error: null });
     return Promise.resolve({ data: null, error: { message: "unknown rpc" } });

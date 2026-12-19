@@ -24,7 +24,7 @@ BASE = f"http://127.0.0.1:{srv.server_address[1]}"
 def seed(long):
     L = (lambda s: s + " " + "really long wording that keeps going" * 2) if long else (lambda s: s)
     return {
-        "events": [{"id": "e1", "code": "GROWN7", "share_key": "k" * 24, "name": L("Locally Grown"), "kind": "Baby shower", "honoree": "Ashleigh",
+        "events": [{"id": "e1", "code": "GROWN7", "guest_code": "GST4KW", "theme": L("Farmers market") if long else None, "dress_code": "Garden party" if long else None, "share_key": "k" * 24, "name": L("Locally Grown"), "kind": "Baby shower", "honoree": "Ashleigh",
                     "event_date": "2027-03-21", "start_time": "14:00:00" if long else None, "end_time": "17:30:00" if long else None, "venue": L("Henri's Bakery & Deli") if long else None,
                     "venue_address": "400 Active Oval, Atlanta, Georgia" if long else None, "venue_lat": None, "venue_lng": None, "budget_cents": 50000 if long else None}],
         "helpers": [{"id": f"h{i}", "event_id": "e1", "name": n, "is_owner": i == 0, "sort": i} for i, n in enumerate(["Ashleigh", "Jen", L("Mary Brittany Schmitz"), "Group"])],
@@ -33,7 +33,7 @@ def seed(long):
                   for i, (l, c, t, a, tm, d) in enumerate([("buy", "Food & drink", "Napkins", None, "Mid Feb", False), ("do", "Planning", "DIY invites", "Ashleigh", "Early Jan", False),
                                                            ("do", "Planning", "Plan games", "Ashleigh", "Early March", True), ("bring", "Supplies", "Wine chiller", None, None, False),
                                                            ("bring", "Supplies", "Linens and table settings", "Jen", None, False)])],
-        "guests": [{"id": f"g{i}", "event_id": "e1", "first_name": f, "last_name": L(l) if l else None, "likely": lk, "rsvp": r, "notes": L("Plus one") if long else None, "sort": i}
+        "guests": [{"id": f"g{i}", "event_id": "e1", "first_name": f, "last_name": L(l) if l else None, "likely": lk, "rsvp": r, "notes": L("Plus one") if long else None, "guest_note": L("Can't wait! Bringing my husband") if long and i == 0 else None, "sort": i}
                    for i, (f, l, lk, r) in enumerate([("Anna", "Loyd", "Yes", "Yes"), ("Mary Brittany", "Schmitz", "Maybe", None), ("Rachel", "Rikard", "No", "No")])],
         "menu_items": [{"id": "m0", "event_id": "e1", "section": "Henri's catering", "name": L("Tea sandwich tray, large"), "qty": 1, "servings": "100 small sandwiches", "price_cents": 10500, "notes": L("PB&J, pimento cheese, chicken salad, turkey"), "sort": 0}],
         "activities": [{"id": "a0", "event_id": "e1", "title": L("Seeds of Wisdom"), "description": "Guests take a Polaroid and sign the guest book.", "timing": "During shower", "helper": None, "needs_helper": True, "sort": 0}],
@@ -75,6 +75,9 @@ CHECK = r"""
     const pad = parseFloat(getComputedStyle(page).paddingBottom), th = r(tab).height;
     if (pad < th) bad.push(`bottom tab bar (${Math.round(th)}px) can hide the last row (page leaves ${Math.round(pad)}px)`);
   }
+  const bar = document.querySelector(".claimbar");
+  if (bar && page) { const sp = document.querySelector(".barspace"); if (!sp || r(sp).height < r(bar).height) bar && bad.push("claim bar can hide the last item (not enough space under the list)"); }
+  if (bar && tab && W < 1000 && overlap(bar, tab)) bad.push("claim bar overlaps the tab bar");
   return [...new Set(bad)].slice(0, 6);
 }
 """
@@ -83,11 +86,13 @@ pw = sync_playwright().start()
 browser = pw.chromium.launch(executable_path=os.environ.get("CHROME_PATH") or None, args=["--no-sandbox"])
 FOUND = {}
 
-VIEWS = ["home", "checklist", "guests", "more", "menu", "activities", "ideas", "budget"]
+VIEWS = ["home", "checklist", "guests", "more", "menu", "activities", "ideas", "budget", "claim"]
 SHEETS = {"pinviewer": "[data-act=pin]", "none": None, "item": "[data-act=item]", "guest": "[data-act=guest]", "details": "[data-act=details]", "share": "[data-act=share]",
           "newparty": "[data-act=newparty]", "venue": "[data-act=venue]", "who": "[data-act=whoami]", "expense": "[data-act=addexp]",
           "designs": None, "designview": "[data-act=opendesign]", "designfail": None, "adddesign": "[data-act=adddesign]", "editdesign": "[data-act=design]",
-          "designhelp": "[data-act=designhelp]", "calendar": "[data-act=addcal]", "maps": "[data-act=maps]", "addidea": "[data-act=addidea]", "nodesigns": None}
+          "designhelp": "[data-act=designhelp]", "calendar": "[data-act=addcal]", "maps": "[data-act=maps]", "addidea": "[data-act=addidea]", "nodesigns": None,
+          "guestlink": "[data-act=guestlink]", "claimpick": None, "guestfind": None, "guestresults": None, "guestanswer": None, "guestdone": None, "guestcal": None}
+GUEST_CASES = ("guestfind", "guestresults", "guestanswer", "guestdone", "guestcal")
 DESIGN_CASES = ("designs", "designview", "designfail", "adddesign", "editdesign", "designhelp", "addidea", "nodesigns")
 
 @settings(max_examples=int(sys.argv[1]) if len(sys.argv) > 1 else 120, deadline=None, suppress_health_check=list(HealthCheck), phases=[Phase.generate])
@@ -110,6 +115,26 @@ def test_layout(width, view, sheet, long, named):
       {'localStorage.setItem("pp-me:e1", "Jen");' if named else ''}
     """)
     page.add_init_script("window.addEventListener('DOMContentLoaded',()=>{window.PARTY_CONFIG={supabaseUrl:'https://example.supabase.co',supabaseKey:'pk'}})")
+    if sheet in GUEST_CASES:  # the guest RSVP page is its own page, reached with ?g=
+        page.goto(f"{BASE}/index.html?g=GST4KW")
+        page.wait_for_selector("h1", timeout=5000)
+        if sheet != "guestfind":
+            page.evaluate("(() => { const f = document.querySelector('#gfind'); f.elements.gname.value = 'Mary Brittany'; f.requestSubmit(); })()")
+            page.wait_for_timeout(120)
+        if sheet in ("guestanswer", "guestdone", "guestcal"):
+            page.evaluate("document.querySelector('[data-act=gpick]')?.click()"); page.wait_for_timeout(80)
+            page.evaluate("document.querySelector('[data-act=gans][data-v=Yes]')?.click()"); page.wait_for_timeout(80)
+            if long: page.evaluate("document.querySelector('#ganswer textarea').value = 'Bringing a plus-one '.repeat(10)")
+        if sheet in ("guestdone", "guestcal"):
+            page.evaluate("document.querySelector('#ganswer').requestSubmit()"); page.wait_for_timeout(120)
+        if sheet == "guestcal":
+            page.evaluate("document.querySelector('[data-act=gcal]')?.click()"); page.wait_for_timeout(120)
+        problems = page.evaluate(CHECK)
+        for p in problems:
+            key = "".join(ch for ch in p if not ch.isdigit())[:90]
+            FOUND.setdefault(key, (p, dict(width=width, view="guest page", sheet=sheet, long=long)))
+        ctx.close()
+        return
     page.goto(f"{BASE}/index.html?k=GROWN7#{view}")
     page.wait_for_selector("h1", timeout=5000)
     page.wait_for_timeout(150)
@@ -121,6 +146,8 @@ def test_layout(width, view, sheet, long, named):
         if sheet in ("item", "guest", "expense"):
             page.evaluate(f"location.hash = '{ {'item': 'checklist', 'guest': 'guests', 'expense': 'budget'}[sheet] }'")
             page.wait_for_timeout(80)
+        if sheet == "guestlink":
+            page.evaluate("location.hash='guests'"); page.wait_for_timeout(80)
         if sheet in ("details", "share", "newparty", "who"):
             page.evaluate("location.hash='more'"); page.wait_for_timeout(80)
         if sheet == "pinviewer":
@@ -131,6 +158,9 @@ def test_layout(width, view, sheet, long, named):
             page.evaluate("location.hash='home'"); page.wait_for_timeout(80)
         page.evaluate(f"document.querySelector('{target}')?.click()")
         page.wait_for_timeout(120)
+    if sheet == "claimpick":
+        page.evaluate("location.hash='claim'"); page.wait_for_timeout(80)
+        page.evaluate("document.querySelectorAll('[data-act=pick]').forEach((b, i) => i < 2 && b.click())"); page.wait_for_timeout(80)
     if sheet in ("designs", "designfail", "nodesigns"):
         page.evaluate("location.hash='ideas'"); page.wait_for_timeout(250)
         if sheet == "designfail": page.evaluate("document.querySelectorAll('.dfail').forEach(n => n.hidden = false)")

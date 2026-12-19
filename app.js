@@ -20,9 +20,11 @@ const store = {
 /* ---------- Access key ---------- */
 const normKey = k => { k = (k || "").trim(); return k.length <= 8 ? k.toUpperCase() : k; };
 const params = new URLSearchParams(location.search);
-let eventKey = normKey(params.get("k") || store.get("pp-key"));
-if (params.get("k")) store.set("pp-key", eventKey);
-if (eventKey && !params.get("k")) history.replaceState(null, "", "?k=" + encodeURIComponent(eventKey) + location.hash);
+// /?g=CODE is a guest's RSVP link. It never touches this device's saved party, and the guest code can't open the plan.
+const guestCode = (params.get("g") || "").trim().toUpperCase().slice(0, 12);
+let eventKey = guestCode ? "" : normKey(params.get("k") || store.get("pp-key"));
+if (!guestCode && params.get("k")) store.set("pp-key", eventKey);
+if (!guestCode && eventKey && !params.get("k")) history.replaceState(null, "", "?k=" + encodeURIComponent(eventKey) + location.hash);
 
 /* Parties opened on this device, so people can switch between them */
 function parties() { try { return JSON.parse(store.get("pp-parties") || "[]"); } catch { return []; } }
@@ -43,7 +45,7 @@ if (window.supabase) {
 
 /* ---------- State ---------- */
 const S = { event: null, helpers: [], items: [], guests: [], menu: [], acts: [], exp: [], insp: [], designs: [], log: [], loves: [] };
-const ui = { list: "do", who: "all", gseg: "all", gq: "", pins: "all" };
+const ui = { list: "do", who: "all", gseg: "all", gq: "", pins: "all", pick: new Set(), claimFor: "" };
 let me = null;
 
 const TABLES = { helpers: "helpers", items: "items", guests: "guests", menu: "menu_items", acts: "activities", exp: "expenses", insp: "inspiration", designs: "designs", loves: "pin_loves" };
@@ -97,7 +99,7 @@ function whenText(i) {
   const rel = n < 0 ? "past due" : n === 0 ? "today" : n === 1 ? "tomorrow" : n <= 14 ? `in ${n} days` : "";
   return `${label}${i.due_date ? "" : `, ${short(d)}`}${rel ? ` <span class="soon">${rel}</span>` : ""}`;
 }
-function fmtTime(t) { if (!t) return ""; const [h, m] = t.split(":").map(Number); return new Date(2000, 0, 1, h, m).toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit" }); }
+function fmtTime(t) { if (!t) return ""; const [h, m] = t.split(":").map(Number); return new Date(2000, 0, 1, h, m).toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit" }).replace(/\s/g, "\u00a0"); }
 
 /* ---------- Icons ---------- */
 const I = {
@@ -125,7 +127,7 @@ const chev = `<span class="chev">${svg(I.chev, 2.4).replace("<svg", '<svg width=
 
 /* ---------- Shell ---------- */
 const TABS = [["home", "Home", I.home], ["checklist", "Checklist", I.list], ["guests", "Guests", I.guests], ["menu", "Menu", I.menu, 1], ["activities", "Activities", I.flower, 1], ["ideas", "Ideas", I.photo, 1], ["budget", "Budget", I.wallet, 1], ["more", "More", I.more]];
-const SUB = { menu: "more", activities: "more", ideas: "more", budget: "more" };
+const SUB = { menu: "more", activities: "more", ideas: "more", budget: "more", claim: "checklist" };
 function route() { const h = location.hash.slice(1); return VIEWS[h] ? h : "home"; }
 
 function page(title, body, { left = "", right = "" } = {}) {
@@ -138,9 +140,10 @@ const group = (h, inner, foot = "") => `<section class="group">${h ? `<h2>${h}</
 const emptyCell = (b, t) => `<li class="empty"><b>${b}</b>${t}</li>`;
 
 function render() {
+  if (guestCode) return guestRender();
   const r = route(), tab = SUB[r] || r;
   $("#tabbar").hidden = false;
-  $("#tabbar").innerHTML = TABS.map(t => `<a href="#${t[0]}" class="${t[3] ? "wide" : ""}${t[0] === "more" && SUB[r] ? " sub-current" : ""}"${t[0] === r ? ' aria-current="page"' : ""}>${svg(t[2], 1.8)}${t[1]}</a>`).join("");
+  $("#tabbar").innerHTML = TABS.map(t => `<a href="#${t[0]}" class="${t[3] ? "wide" : ""}${t[0] === SUB[r] ? " sub-current" : ""}"${t[0] === r ? ' aria-current="page"' : ""}>${svg(t[2], 1.8)}${t[1]}</a>`).join("");
   swapKeepingDesigns(VIEWS[r]());
   watchDesigns();
   onScroll();
@@ -207,13 +210,13 @@ function home() {
   return page(me ? `Hi, ${me}` : "Party Planner", hero + stats + `<div class="cols"><div>` +
     group("Up next", up.length ? up.map(i => itemCell(i, { store: false })).join("") : emptyCell(D ? "Nothing dated is left" : "No date yet", D ? "Everything with a deadline is done." : "Add the party date to see what's due when.")) +
     `</div><div>` + (me ? group("Your list", mine.length ? mine.slice(0, 6).map(i => itemCell(i, { store: false })).join("") : emptyCell("Nothing on your list", "Claim something below or on the checklist."), mine.length > 6 ? `<a href="#checklist" data-act="mine">See all ${mine.length}</a>` : "") : "") +
-    group("Still needs someone", (open.map(i => itemCell(i, { store: false })).join("") + helpActs.map(a => `<li class="cell"><div class="main"><span class="t">Help with ${esc(a.title)}</span><span class="s"><span>${esc(a.timing || "")}</span></span></div>${me ? `<button class="claim" data-act="help" data-id="${a.id}">I'll help</button>` : ""}</li>`).join("")) || emptyCell("Everything's covered", "Every item to bring has an owner.")) +
+    group("Still needs someone", (open.map(i => itemCell(i, { store: false })).join("") + helpActs.map(a => `<li class="cell"><div class="main"><span class="t">Help with ${esc(a.title)}</span><span class="s"><span>${esc(a.timing || "")}</span></span></div>${me ? `<button class="claim" data-act="help" data-id="${a.id}">I'll help</button>` : ""}</li>`).join("")) || emptyCell("Everything's covered", "Every item to bring has an owner."), openCount() ? `<a class="footlink" href="#claim">See all ${openCount()} that need someone</a>` : "") +
     group("Recent activity", S.log.length ? S.log.slice(0, 6).map(a => `<li class="cell"><span class="main"><span class="t" style="font-size:15px">${a.actor ? `<b style="font-weight:600">${esc(a.actor)}</b> ` : ""}${esc(a.text)}</span></span><span class="v" style="font-size:14px">${ago(a.created_at)}</span></li>`).join("") : emptyCell("Nothing yet", "Changes people make show up here.")) + `</div></div>`
   );
 }
 /* ---------- Add to calendar: Google opens its own page; Apple and every other app get an .ics file from our "places" function ---------- */
 const CAL_HOURS = 2; // length used when no end time is set
-function calEvent(e) {
+function calEvent(e, guest) {
   const p2 = n => String(n).padStart(2, "0");
   const [y, m, d] = e.event_date.split("-").map(Number);
   const day = dt => `${dt.getFullYear()}${p2(dt.getMonth() + 1)}${p2(dt.getDate())}`;
@@ -228,29 +231,30 @@ function calEvent(e) {
   } else { start = new Date(y, m - 1, d); end = new Date(y, m - 1, d + 1); }
   const fmt = e.start_time ? stamp : day;
   const where = [e.venue, e.venue_address].filter(Boolean).join(", ");
-  const link = location.origin + "/?k=" + encodeURIComponent(e.code);
-  const note = [e.honoree ? `${e.kind} for ${e.honoree}` : e.kind, e.theme && `Theme: ${e.theme}`, e.dress_code && `Dress code: ${e.dress_code}`, `Party page: ${link}`].filter(Boolean).join("\n");
+  // guests get their RSVP page; only planners get the planner link, which can edit the party
+  const link = location.origin + (guest ? "/?g=" + encodeURIComponent(guestCode) : "/?k=" + encodeURIComponent(e.code));
+  const note = [e.honoree ? `${e.kind} for ${e.honoree}` : e.kind, e.theme && `Theme: ${e.theme}`, e.dress_code && `Dress code: ${e.dress_code}`, `${guest ? "RSVP" : "Party page"}: ${link}`].filter(Boolean).join("\n");
   return { title: e.name, start: fmt(start), end: fmt(end), isoStart: iso(start), isoEnd: iso(end), allDay: !e.start_time, where, note, link };
 }
-function calLinks(e) {
-  const c = calEvent(e);
+function calLinks(e, guest) {
+  const c = calEvent(e, guest);
   const g = new URLSearchParams({ action: "TEMPLATE", text: c.title, dates: `${c.start}/${c.end}`, details: c.note });
   if (c.where) g.set("location", c.where);
   const f = new URL(CFG.supabaseUrl + "/functions/v1/places");
-  Object.entries({ ics: c.title, start: c.start, end: c.end, loc: c.where, note: c.note, link: c.link, uid: e.id }).forEach(([k, v]) => v && f.searchParams.set(k, v));
+  Object.entries({ ics: c.title, start: c.start, end: c.end, loc: c.where, note: c.note, link: c.link, uid: guest ? "g-" + guestCode : e.id }).forEach(([k, v]) => v && f.searchParams.set(k, v));
   const o = new URLSearchParams({ path: "/calendar/action/compose", rru: "addevent", subject: c.title, startdt: c.isoStart, enddt: c.isoEnd, body: c.note, allday: String(c.allDay) });
   if (c.where) o.set("location", c.where);
   return { google: "https://calendar.google.com/calendar/render?" + g, file: f.toString(), outlook: "https://outlook.live.com/calendar/0/deeplink/compose?" + o };
 }
-function calSheet() {
-  const e = S.event, l = calLinks(e);
+function calSheet(e = S.event, guest = false) {
+  const l = calLinks(e, guest);
   const opt = (href, name, hint, newTab) => `<li><a class="cell calopt" href="${esc(href)}" data-act="calgo"${newTab ? ' target="_blank" rel="noopener"' : ""}><span class="main"><span class="t">${name}</span><span class="s"><span>${hint}</span></span></span>${chev}</a></li>`;
   const apple = opt(l.file, "Apple Calendar", "iPhone, iPad or Mac"), google = opt(l.google, "Google Calendar", "Opens Google Calendar to save it", true);
   const android = /Android/i.test(navigator.userAgent);
   openSheet("Add to calendar",
     `<p class="lede" style="margin:4px 4px 14px">Save ${esc(e.name)} to your calendar with the time, place and a link back here.</p>` +
     group("", (android ? google + apple : apple + google) + opt(l.outlook, "Outlook", "Opens Outlook on the web", true) + opt(l.file, "Another calendar app", "Downloads a calendar file it can open"),
-      e.start_time && !e.end_time ? `There's no end time yet, so it's saved as ${CAL_HOURS} hours. <button type="button" class="add-inline" data-act="details">Add an end time</button>` : e.start_time ? "" : `There's no start time yet, so it's saved as an all-day event. <button type="button" class="add-inline" data-act="details">Add a start time</button>`));
+      guest ? "" : e.start_time && !e.end_time ? `There's no end time yet, so it's saved as ${CAL_HOURS} hours. <button type="button" class="add-inline" data-act="details">Add an end time</button>` : e.start_time ? "" : `There's no start time yet, so it's saved as an all-day event. <button type="button" class="add-inline" data-act="details">Add a start time</button>`));
 }
 
 /* ---------- Venue: search and map image come from our Supabase "places" function (Geoapify free tier) ---------- */
@@ -263,18 +267,18 @@ function mapLinks(e) {
     waze: e.venue_lat != null ? `https://waze.com/ul?ll=${e.venue_lat},${e.venue_lng}&navigate=yes` : `https://waze.com/ul?q=${q}&navigate=yes`
   };
 }
-function mapsSheet() {
-  const e = S.event, l = mapLinks(e);
+function mapsSheet(e = S.event) {
+  const l = mapLinks(e);
   const opt = (href, name, hint) => `<li><a class="cell calopt" href="${esc(href)}" data-act="calgo" target="_blank" rel="noopener"><span class="main"><span class="t">${name}</span><span class="s"><span>${hint}</span></span></span>${chev}</a></li>`;
   const apple = opt(l.apple, "Apple Maps", "iPhone, iPad or Mac"), google = opt(l.google, "Google Maps", "Any phone or computer");
   openSheet("Open in maps",
     `<p class="lede" style="margin:4px 4px 14px">Get directions to ${esc([e.venue, e.venue_address].filter(Boolean).join(", "))}.</p>` +
     group("", (/Android/i.test(navigator.userAgent) ? google + apple : apple + google) + opt(l.waze, "Waze", "Turn-by-turn driving")));
 }
-function mapCard() {
-  if (!S.event.venue || !hasSpot()) return "";
-  const img = `${CFG.supabaseUrl}/functions/v1/places?map=${S.event.venue_lat.toFixed(5)},${S.event.venue_lng.toFixed(5)}`;
-  return `<section class="mapcard"><button class="mapimg" data-act="maps" aria-label="Open ${esc(S.event.venue)} in maps"><img src="${esc(img)}" alt="Map showing ${esc(S.event.venue)}" loading="lazy" onerror="this.closest('.mapcard').remove()"></button><p class="mapattr">Map: Geoapify, © OpenStreetMap contributors</p></section>`;
+function mapCard(e = S.event) {
+  if (!e.venue || e.venue_lat == null || e.venue_lng == null) return "";
+  const img = `${CFG.supabaseUrl}/functions/v1/places?map=${Number(e.venue_lat).toFixed(5)},${Number(e.venue_lng).toFixed(5)}`;
+  return `<section class="mapcard"><button class="mapimg" data-act="maps" aria-label="Open ${esc(e.venue)} in maps"><img src="${esc(img)}" alt="Map showing ${esc(e.venue)}" loading="lazy" onerror="this.closest('.mapcard').remove()"></button><p class="mapattr">Map: Geoapify, © OpenStreetMap contributors</p></section>`;
 }
 let venueResults = [], venueTimer = null, nearMe = null;
 function placeLabel(a) {
@@ -345,9 +349,63 @@ function checklist() {
   return page("Checklist", `
     <div class="seg" role="group" aria-label="List">${LISTS.map(l => `<button data-act="list" data-v="${l[0]}" aria-pressed="${ui.list === l[0]}">${l[1]}</button>`).join("")}</div>
     <div class="chips" role="group" aria-label="Filter">${[["all", "Everything"], ["mine", "Mine"], ["open", "Unclaimed"]].filter(c => c[0] !== "mine" || me).map(c => `<button data-act="who" data-v="${c[0]}" aria-pressed="${ui.who === c[0]}">${c[1]}</button>`).join("")}</div>
-    <p class="lede">${d} of ${all.length} done</p>
+    <p class="lede">${d} of ${all.length} done</p>${needBar()}
     ${cats.length ? cats.map(c => group(esc(c.k), c.l.map(i => itemCell(i)).join(""))).join("") : group("", emptyCell(ui.who === "mine" ? "Nothing here is yours yet" : ui.who === "open" ? "Everything has an owner" : "This list is empty", "Tap + to add an item."))}
   `, { right: addBtn("additem") });
+}
+
+/* ---------- Needs someone: claim several items at once ---------- */
+const openItems = () => S.items.filter(i => !i.assignee && !i.done);
+const openCount = () => openItems().length;
+function needBar() {
+  const n = openCount(); if (!n) return "";
+  return `<a class="needbar" href="#claim"><span class="main"><b>${n} ${n === 1 ? "thing needs" : "things need"} someone</b><span>Pick several and claim them at once</span></span>${chev}</a>`;
+}
+const andList = names => names.length <= 3 ? names.join(names.length === 3 ? ", " : " and ").replace(/, ([^,]*)$/, " and $1") : `${names.slice(0, 2).join(", ")} and ${names.length - 2} more`;
+function claim() {
+  const open = openItems(), ids = new Set(open.map(i => i.id));
+  ui.pick = new Set([...ui.pick].filter(id => ids.has(id)));
+  const n = ui.pick.size;
+  const backLink = `<a class="navbtn" href="#checklist">${svg('<path d="m15 5-7 7 7 7"/>', 2.6).replace("<svg", '<svg width="20" height="20"')}Checklist</a>`;
+  const right = n ? `<button class="navbtn" data-act="pickclear">Clear</button>` : "";
+  const rows = list => open.filter(i => i.list === list[0]).map(i => {
+    const on = ui.pick.has(i.id), sub = [];
+    if (i.category) sub.push(`<span>${esc(i.category)}</span>`);
+    if (i.timing || i.due_date) sub.push(`<span>${whenText(i)}</span>`);
+    if (i.store) sub.push(`<span>${esc(i.store)}</span>`);
+    return `<li><button class="cell tap pickrow" data-act="pick" data-id="${i.id}" aria-pressed="${on}"><span class="check" aria-hidden="true" data-on="${on}">${svg(I.check, 3).replace("<svg", '<svg width="14" height="14"')}</span><span class="main"><span class="t">${esc(i.title)}</span>${sub.length ? `<span class="s">${sub.join("")}</span>` : ""}</span></button></li>`;
+  }).join("");
+  const groups = LIST_NAMES.map(l => { const r = rows(l); return r ? group(l[1], r) : ""; }).join("");
+  const who = ui.claimFor || me || "";
+  const bar = n ? `<div class="claimbar" role="region" aria-label="Claim selected items"><label class="sr" for="claimfor">Who's taking them</label>
+    <select id="claimfor">${who ? "" : `<option value="">Who's taking them?</option>`}${S.helpers.map(h => `<option value="${esc(h.name)}"${h.name === who ? " selected" : ""}>${esc(h.name === me ? `${h.name} (you)` : h.name)}</option>`).join("")}</select>
+    <button class="btn" data-act="claimgo" id="claimgo">${claimLabel(n, who)}</button></div>` : "";
+  return page("Needs someone", (open.length
+    ? `<p class="lede">${open.length} ${open.length === 1 ? "thing" : "things"} on the checklist ${open.length === 1 ? "has" : "have"} no owner yet. Tap the ones you'll take, then claim them together.</p>${groups}<div class="barspace"></div>`
+    : group("", emptyCell("Everything has an owner", "Nothing on the checklist is waiting for someone."))) + bar, { left: backLink, right });
+}
+const claimLabel = (n, who) => `${!who || who === me ? "Claim" : `Give to ${who}:`} ${n} ${n === 1 ? "item" : "items"}`;
+async function claimPicked() {
+  const who = ($("#claimfor") || {}).value || "";
+  if (!who) { if (!me) whoSheet(true); else toast("Choose who's taking them."); return; }
+  const picked = S.items.filter(i => ui.pick.has(i.id) && !i.assignee && !i.done);
+  if (!picked.length) return;
+  picked.forEach(i => { i.assignee = who; });
+  ui.pick = new Set(); render();
+  const got = [], taken = []; let failed = 0;
+  for (const i of picked) {
+    const { data, error } = await db.rpc("claim_item", { item_id: i.id, who });
+    if (error) { i.assignee = null; failed++; continue; }
+    if (data) { got.push(i.title); continue; }
+    const { data: fresh } = await db.from("items").select("*").eq("id", i.id).single();
+    if (fresh) Object.assign(i, fresh); else i.assignee = null;
+    taken.push(i.title);
+  }
+  render();
+  if (got.length) log(who === me ? `claimed ${andList(got)}` : `gave ${andList(got)} to ${who}`);
+  if (failed) toast(got.length ? `Saved ${got.length}. Couldn't save ${failed}. Check your connection and try again.` : FAIL);
+  else if (taken.length) toast(`${got.length ? `Got ${got.length}. ` : ""}${andList(taken)} ${taken.length === 1 ? "was" : "were"} already taken.`);
+  else toast(who === me ? `You've got ${got.length} ${got.length === 1 ? "item" : "items"}` : `${who} has ${got.length} more ${got.length === 1 ? "item" : "items"}`);
 }
 
 function guestCells() {
@@ -358,13 +416,14 @@ function guestCells() {
   if (ui.gseg === "no") g = g.filter(x => x.rsvp === "No");
   return g.map(x => {
     const p = x.rsvp === "Yes" ? ["yes", "Coming"] : x.rsvp === "No" ? ["no", "Can't come"] : ["wait", "No reply"];
-    return `<li><button class="cell tap" data-act="guest" data-id="${x.id}"><span class="main"><span class="t">${esc(x.first_name)} ${esc(x.last_name || "")}</span><span class="s">${x.likely ? `<span>Likely: ${esc(x.likely.toLowerCase())}</span>` : ""}${x.notes ? `<span>${esc(x.notes)}</span>` : ""}</span></span><span class="pill ${p[0]}">${p[1]}</span></button></li>`;
+    return `<li><button class="cell tap" data-act="guest" data-id="${x.id}"><span class="main"><span class="t">${esc(x.first_name)} ${esc(x.last_name || "")}</span><span class="s">${x.likely ? `<span>Likely: ${esc(x.likely.toLowerCase())}</span>` : ""}${x.notes ? `<span>${esc(x.notes)}</span>` : ""}${x.guest_note ? `<span class="gnote">“${esc(x.guest_note)}”</span>` : ""}</span></span><span class="pill ${p[0]}">${p[1]}</span></button></li>`;
   }).join("") || emptyCell("No guests match", q ? "Try a different name." : "Nobody in this group yet.");
 }
 function guests() {
   const g = S.guests, yes = g.filter(x => x.rsvp === "Yes").length, no = g.filter(x => x.rsvp === "No").length, likely = g.filter(x => x.likely === "Yes").length;
   return page("Guests", `
-    <p class="lede">${g.length} invited, ${yes} coming, ${no} can't. Ashleigh expects about ${likely}.</p>
+    <p class="lede">${g.length} invited, ${yes} coming, ${no} can't.${likely ? ` About ${likely} likely to come.` : ""}</p>
+    ${group("", `<li><button class="cell tap indent" data-act="guestlink"><span class="icon" style="background:#7AA7E0">${svg(I.share)}</span><span class="main"><span class="t">Guest RSVP link</span><span class="s"><span>Guests find their name and answer themselves</span></span></span>${chev}</button></li>`)}
     <div class="seg" role="group" aria-label="Show">${[["all", "All"], ["wait", "No reply"], ["yes", "Coming"], ["no", "Can't"]].map(s => `<button data-act="gseg" data-v="${s[0]}" aria-pressed="${ui.gseg === s[0]}">${s[1]}</button>`).join("")}</div>
     <label class="search">${svg(I.search).replace("<svg", '<svg width="18" height="18"')}<input id="gq" type="search" placeholder="Search" value="${esc(ui.gq)}" autocomplete="off" aria-label="Search guests"></label>
     <section class="group"><ul class="cells" id="glist">${guestCells()}</ul></section>
@@ -376,7 +435,7 @@ function more() {
   const btn = (act, icon, color, t, v = "") => `<li><button class="cell tap indent" data-act="${act}"><span class="icon" style="background:${color}">${svg(icon)}</span><span class="main"><span class="t">${t}</span></span>${v ? `<span class="v">${esc(v)}</span>` : ""}${chev}</button></li>`;
   return page("More",
     group("", row("#menu", I.menu, "#E88AA0", "Menu", S.menu.length) + row("#activities", I.flower, "#B99BD8", "Activities", S.acts.length) + row("#ideas", I.photo, "#F0A86E", "Ideas and Pinterest", S.insp.length || "") + row("#budget", I.wallet, "#8FB08A", "Budget")) +
-    group("", btn("details", I.cal, "#E0607E", "Event details") + btn("share", I.share, "#7AA7E0", "Share this party", S.event.code) + btn("whoami", I.person, "#A09398", "You're using this as", me || "Not set")) +
+    group("", btn("details", I.cal, "#E0607E", "Event details") + btn("share", I.share, "#7AA7E0", "Share with helpers", S.event.code) + btn("guestlink", I.guests, "#8FB08A", "Guest RSVP link", S.event.guest_code || "") + btn("whoami", I.person, "#A09398", "You're using this as", me || "Not set")) +
     group("Parties", btn("parties", I.balloon, "#F2A5B5", "Your parties", String(parties().length)) + btn("newparty", I.plus, "#C9A0DC", "New party"), "Each party has its own link and code. Parties you open on this device are saved in Your parties.")
   );
 }
@@ -648,7 +707,7 @@ function budget() {
   `, { left: back, right: addBtn("addexp") });
 }
 
-const VIEWS = { home, checklist, guests, more, menu, activities, ideas, budget };
+const VIEWS = { home, checklist, guests, more, menu, activities, ideas, budget, claim };
 
 /* ---------- Sheets ---------- */
 let sheetSubmit = null;
@@ -804,7 +863,8 @@ function guestSheet(g) {
   openSheet(isNew ? "New guest" : `${g.first_name} ${g.last_name || ""}`.trim(),
     (isNew ? "" : `<div class="options">${[["Yes", "Coming"], ["No", "Can't come"], ["", "No reply yet"]].map(o => `<button type="button" class="btn ${String(g.rsvp || "") === o[0] ? "" : "plain"}" data-act="setrsvp" data-id="${g.id}" data-v="${o[0]}">${o[1]}</button>`).join("")}</div>`) +
     box(fld("First name", "first_name", g.first_name, 'required autocomplete="off"') + fld("Last name", "last_name", g.last_name, 'autocomplete="off" placeholder="Optional"') + sel("Likely to come", "likely", g.likely || "", [["", "Not sure"], "Yes", "Maybe", "No"]) + (isNew ? sel("RSVP", "rsvp", "", [["", "No reply yet"], ["Yes", "Coming"], ["No", "Can't come"]]) : "")) +
-    box(area("Notes", "notes", g.notes, "Plus-one, dietary needs…")),
+    box(area("Notes", "notes", g.notes, "Plus-one, dietary needs…")) +
+    (g.guest_note ? `<section class="group"><h2>Note from ${esc(g.first_name)}</h2><div class="cells"><p class="gnotebox">${esc(g.guest_note)}</p></div><p class="foot">Sent with their RSVP from the guest link.</p></section>` : ""),
     {
       onDone: async fd => {
         const first = clean(fd.get("first_name")); if (!first) { toast("Add a first name."); return false; }
@@ -990,6 +1050,19 @@ function shareSheet() {
     box(fld("Add helper", "newhelper", "", 'placeholder="Name" autocomplete="off"')),
     { doneLabel: "Add", onDone: async fd => { const n = clean(fd.get("newhelper")); if (!n) return true; await insert("helpers", { name: n }); shareSheet(); return false; } });
 }
+const guestLink = () => location.origin + "/?g=" + encodeURIComponent(S.event.guest_code || "");
+function guestLinkSheet() {
+  if (!S.event.guest_code) { toast("Refresh the page to get the guest link."); return; }
+  openSheet("Guest RSVP link",
+    `<div class="codebox"><span>Guest code</span><b>${esc(S.event.guest_code)}</b></div>` +
+    `<p class="lede" style="margin:4px 4px 14px">Send this to guests, or put it on the invitation. Guests find their name, then say if they're coming. They see the date, place and dress code, never the guest list or the plan.</p>` +
+    box(`<div class="field stack"><label for="f-link">Link</label><input id="f-link" value="${esc(guestLink())}" readonly></div>`) +
+    `<div class="options"><button type="button" class="btn" data-act="copylink">Copy link</button>${navigator.share ? `<button type="button" class="btn plain" data-act="sharelink" data-v="guest">Share…</button>` : ""}<a class="btn plain" href="${esc(guestLink())}" target="_blank" rel="noopener">See what guests see</a></div>` +
+    `<section class="group"><ul class="cells">
+      <li class="cell"><span class="main"><span class="t">Only people on the list can answer</span><span class="s"><span>Add someone on the Guests page first, and they can RSVP right away.</span></span></span></li>
+      <li class="cell"><span class="main"><span class="t">Every reply shows in Recent activity</span><span class="s"><span>With the guest's name and any note they leave.</span></span></span></li>
+    </ul></section>`, {});
+}
 function whoSheet(first) {
   openSheet("Who's planning?",
     `<p class="lede" style="margin:4px 4px 14px">Pick your name so you can claim items and see your own list. This only saves on this device.</p>` +
@@ -1083,13 +1156,13 @@ document.addEventListener("click", async ev => {
     }
     case "details": detailsSheet(); break;
     case "addcal": calSheet(); break;
-    case "maps": mapsSheet(); break;
+    case "maps": mapsSheet(G.party || S.event); break;
     case "calgo": setTimeout(closeSheet, 0); break;
     case "share": shareSheet(); break;
     case "whoami": whoSheet(false); break;
     case "pickme": closeSheet(); setMe(v); break;
     case "copylink": try { await navigator.clipboard.writeText($("#f-link").value); toast("Link copied"); } catch { $("#f-link").select(); toast("Select the link and copy it"); } break;
-    case "sharelink": try { await navigator.share({ title: S.event.name, text: `Help plan ${S.event.name}`, url: $("#f-link").value }); } catch {} break;
+    case "sharelink": try { await navigator.share({ title: S.event.name, text: v === "guest" ? `RSVP for ${S.event.name}` : `Help plan ${S.event.name}`, url: $("#f-link").value }); } catch {} break;
     case "delhelper": await remove("helpers", id); shareSheet(); break;
     case "venue": venueSheet(); break;
     case "pickvenue": { const p = venueResults[+v]; if (p) saveVenue(p); break; }
@@ -1105,6 +1178,15 @@ document.addEventListener("click", async ev => {
     case "newparty": newPartySheet(); break;
     case "goparty": closeSheet(); if (!S.event || S.event.code !== v) go(v); break;
     case "copycode": try { await navigator.clipboard.writeText(S.event.code); toast("Code copied"); } catch { toast(S.event.code); } break;
+    case "guestlink": guestLinkSheet(); break;
+    case "pick": { ui.pick.has(id) ? ui.pick.delete(id) : ui.pick.add(id); render(); break; }
+    case "pickclear": ui.pick = new Set(); render(); break;
+    case "claimgo": claimPicked(); break;
+    case "gpick": { const r = (G.results || []).find(x => x.id === id); if (r) { G.guest = { ...r }; G.answer = r.rsvp || ""; G.note = ""; G.step = "answer"; guestRender(); } break; }
+    case "gans": { const f = $("#ganswer"); if (f) G.note = f.elements.gnote.value; G.answer = v; guestRender(); break; }
+    case "gnotme": G.guest = null; G.step = "find"; G.answer = ""; store.set(guestStoreKey(), null); guestRender(); break;
+    case "gchange": G.step = "answer"; G.answer = G.guest.rsvp || ""; guestRender(); break;
+    case "gcal": calSheet(G.party, true); break;
   }
 });
 document.addEventListener("change", ev => {
@@ -1113,6 +1195,7 @@ document.addEventListener("change", ev => {
   if (t.id === "f-category") { $("#newcatrow").hidden = t.value !== "__new"; if (t.value === "__new") $("#f-newcat").focus(); }
   if (t.id === "f-when") setWhen();
   if (t.id === "f-due_date") updateWhenHint();
+  if (t.id === "claimfor") { ui.claimFor = t.value; const b = $("#claimgo"); if (b) b.textContent = claimLabel(ui.pick.size, t.value); }
 });
 document.addEventListener("input", ev => {
   if (ev.target.id === "gq") { ui.gq = ev.target.value; const l = $("#glist"); if (l) l.innerHTML = guestCells(); }
@@ -1123,10 +1206,11 @@ document.addEventListener("keydown", ev => {
   if (viewer && !viewer.hidden) { if (ev.key === "Escape") closePin(); if (ev.key === "ArrowRight") openPin(Number(viewer.dataset.i) + 1); if (ev.key === "ArrowLeft") openPin(Number(viewer.dataset.i) - 1); return; }
   if (ev.key === "Escape" && !$("#sheet").hidden) closeSheet();
 });
-addEventListener("hashchange", () => { closePin(); closeDesign(); render(); scrollTo(0, 0); });
+addEventListener("hashchange", () => { if (guestCode) return; closePin(); closeDesign(); render(); scrollTo(0, 0); });
 
 /* ---------- Keeping in sync ---------- */
 async function refresh() {
+  if (guestCode || !S.event) return;
   if (document.hidden || !$("#sheet").hidden || (viewer && !viewer.hidden) || (dview && !dview.hidden)) return;
   const a = document.activeElement; if (a && /INPUT|TEXTAREA|SELECT/.test(a.tagName)) return;
   try { await loadAll(); render(); } catch {}
@@ -1147,6 +1231,91 @@ async function healPinLinks() {
   } finally { healing = false; }
 }
 
+/* ---------- Guest RSVP page (/?g=CODE) ---------- */
+// Guests only ever call three database functions: guest_party, guest_lookup and guest_rsvp.
+const G = { party: null, step: "find", q: "", results: null, guest: null, answer: "", note: "", busy: false };
+const guestStoreKey = () => "pp-guest:" + guestCode;
+function guestDate(e) { if (!e.event_date) return null; const [y, m, d] = e.event_date.split("-").map(Number); return new Date(y, m - 1, d); }
+function guestClosed() { const D = guestDate(G.party); return !!D && D < today(); }
+function guestWhen(e) {
+  const D = guestDate(e); if (!D) return "";
+  return D.toLocaleDateString("en-US", { weekday: "long", month: "long", day: "numeric", year: D.getFullYear() !== today().getFullYear() ? "numeric" : undefined }) + (e.start_time ? ` at ${fmtTime(e.start_time)}${e.end_time ? `\u2013${fmtTime(e.end_time)}` : ""}` : "");
+}
+function guestRender() {
+  const e = G.party; if (!e) return;
+  $("#tabbar").hidden = true;
+  const D = guestDate(e), days = D ? Math.round((D - today()) / MS) : null;
+  const look = [[palette, "Theme", e.theme], [shirt, "Dress code", e.dress_code]].filter(x => x[2]);
+  app.innerHTML = `<div class="page guestpage">
+    <section class="hero ghero"><div>
+      <div class="kind">${esc(e.kind || "Party")}${e.honoree ? ` for ${esc(e.honoree)}` : ""}</div>
+      <h1>${esc(e.name)}</h1>
+      <div class="facts">${D ? `<span>${esc(guestWhen(e))}</span>${days > 0 ? `<span class="soon">${days === 1 ? "Tomorrow" : `In ${days} days`}</span>` : days === 0 ? `<span class="soon">Today</span>` : ""}` : `<span>Date to be announced</span>`}
+        ${e.venue ? `<span class="dateline"><span class="gvenue"><b>${esc(e.venue)}</b>${e.venue_address ? `<span>${esc(e.venue_address)}</span>` : ""}</span><button class="calbtn" data-act="maps" aria-label="Open in maps" title="Open in maps">${svg(I.map, 1.9)}</button></span>` : ""}</div>
+      ${D && days >= 0 ? `<button type="button" class="add-inline" data-act="gcal">Add to calendar</button>` : ""}
+    </div></section>
+    ${mapCard(e)}
+    ${look.length ? `<section class="look">${look.map(([icon, label, val]) => `<div class="lookrow"><span class="lookicon">${icon}</span><span class="main"><span class="s">${label}</span><span class="t">${esc(val)}</span></span></div>`).join("")}</section>` : ""}
+    <section class="rsvp" id="rsvp">${guestStep()}</section>
+  </div>`;
+  const f = $("#gfind"); if (f) f.onsubmit = ev => { ev.preventDefault(); guestFind(f.elements.gname.value); };
+  const a = $("#ganswer"); if (a) a.onsubmit = ev => { ev.preventDefault(); G.note = a.elements.gnote.value; guestSend(); };
+}
+function guestStep() {
+  if (guestClosed()) return `<h2>RSVPs are closed</h2><p>This party has already happened. Thanks for stopping by.</p>`;
+  if (G.step === "done" && G.guest) {
+    const yes = G.guest.rsvp === "Yes";
+    return `<div class="gdone"><span class="gcheck">${svg(I.check, 3)}</span><h2>Thanks, ${esc(firstOf(G.guest.name))}!</h2>
+      <p>${yes ? `You're on the list as coming.${G.party.event_date ? ` See you ${esc(guestDate(G.party).toLocaleDateString("en-US", { weekday: "long", month: "long", day: "numeric" }))}.` : ""}` : "We'll miss you. Thanks for letting us know."}</p></div>
+      <div class="options">${yes && G.party.event_date ? `<button type="button" class="btn" data-act="gcal">Add to calendar</button>` : ""}<button type="button" class="btn plain" data-act="gchange">Change my RSVP</button></div>`;
+  }
+  if (G.step === "answer" && G.guest) {
+    const was = G.guest.rsvp;
+    return `<h2>Hi, ${esc(firstOf(G.guest.name))}! Can you come?</h2>
+      ${was ? `<p>You said ${was === "Yes" ? "you're coming" : "you can't make it"}. You can change that here.</p>` : `<p>Let the host know either way.</p>`}
+      <form id="ganswer" novalidate>
+        <div class="options gchoices">${[["Yes", "Yes, I'll be there"], ["No", "Sorry, I can't make it"]].map(([v, t]) => `<button type="button" class="btn ${G.answer === v ? "" : "plain"}" data-act="gans" data-v="${v}" aria-pressed="${G.answer === v}">${t}</button>`).join("")}</div>
+        ${box(area("Note for the host", "gnote", G.note, "Optional: a plus-one, food allergies, a kind word…").replace("<textarea", '<textarea maxlength="300"'))}
+        <div class="options"><button type="submit" class="btn" ${G.busy ? "disabled" : ""}>${G.busy ? "Sending…" : "Send RSVP"}</button><button type="button" class="btn plain" data-act="gnotme">That's not me</button></div>
+      </form>`;
+  }
+  const res = G.results;
+  return `<h2>Will you be there?</h2><p>Find your name on the guest list to RSVP.</p>
+    <form id="gfind" novalidate>${box(fld("Your name", "gname", G.q, 'placeholder="First name" autocomplete="name" maxlength="80" enterkeyhint="search"'))}
+      <div class="options"><button type="submit" class="btn" ${G.busy ? "disabled" : ""}>${G.busy ? "Looking…" : "Find my name"}</button></div></form>
+    ${res ? (res.length ? group("Is this you?", res.map(r => `<li><button type="button" class="cell tap" data-act="gpick" data-id="${esc(r.id)}"><span class="main"><span class="t">${esc(r.name)}</span></span>${r.rsvp ? `<span class="pill ${r.rsvp === "Yes" ? "yes" : "no"}">${r.rsvp === "Yes" ? "Coming" : "Can't come"}</span>` : ""}${chev}</button></li>`).join(""))
+      : group("", emptyCell(`No one named “${esc(G.q)}” is on the list`, "Try your first name the way it's written on your invitation, or ask the person who invited you."))) : ""}`;
+}
+const firstOf = n => String(n || "").split(" ")[0];
+async function guestFind(q) {
+  q = String(q || "").trim().slice(0, 80); G.q = q;
+  if (q.length < 2) { toast("Type your first name."); return; }
+  G.busy = true; guestRender();
+  const { data, error } = await db.rpc("guest_lookup", { p_code: guestCode, p_name: q });
+  G.busy = false;
+  if (error) { guestRender(); toast("Couldn't search. Check your connection and try again."); return; }
+  G.results = data || []; guestRender();
+}
+async function guestSend() {
+  if (!G.answer) { toast("Choose yes or no first."); return; }
+  const note = String(G.note || "").trim().slice(0, 300);
+  G.busy = true; guestRender();
+  const { error } = await db.rpc("guest_rsvp", { p_code: guestCode, p_guest_id: G.guest.id, p_rsvp: G.answer, p_note: note || null });
+  G.busy = false;
+  if (error) { guestRender(); toast(/closed/.test(error.message || "") ? "RSVPs are closed for this party." : "Couldn't send. Check your connection and try again."); return; }
+  G.guest.rsvp = G.answer; G.step = "done"; G.note = "";
+  store.set(guestStoreKey(), JSON.stringify(G.guest));
+  guestRender(); scrollTo(0, 0);
+}
+async function guestStart() {
+  const { data, error } = await db.rpc("guest_party", { p_code: guestCode });
+  if (error) return welcome("Couldn't load the invitation. Check your connection and refresh the page.", false);
+  if (!data) return welcome("This RSVP link isn't working. Check the link in your invitation, or ask the person who sent it.", false);
+  G.party = data; document.title = `RSVP: ${data.name}`;
+  try { const saved = JSON.parse(store.get(guestStoreKey()) || "null"); if (saved && saved.id && saved.name) { G.guest = saved; G.step = saved.rsvp ? "done" : "answer"; G.answer = saved.rsvp || ""; } } catch {}
+  guestRender();
+}
+
 /* ---------- Start ---------- */
 function welcome(msg, withEntry = true) {
   $("#tabbar").hidden = true;
@@ -1159,10 +1328,15 @@ function welcome(msg, withEntry = true) {
 }
 (async function start() {
   if (!window.supabase) return welcome("Couldn't load. Check your connection and refresh the page.", false);
+  if (guestCode) return guestStart();
   if (!eventKey) return welcome("Type the party code you were sent, or start a new party.");
   try { await loadAll(); }
   catch (e) {
-    if (e && e.message === "not-found") { store.set("pp-key", null); history.replaceState(null, "", "/"); return welcome(`No party matches “${esc(eventKey)}”. Check the code and try again.`); }
+    if (e && e.message === "not-found") {
+      // Someone typed a guest code where a party code goes: send them to the RSVP page.
+      let asGuest = null; try { ({ data: asGuest } = await db.rpc("guest_party", { p_code: eventKey })); } catch {}
+      if (asGuest && asGuest.name) { store.set("pp-key", null); location.replace("/?g=" + encodeURIComponent(eventKey)); return; }
+      store.set("pp-key", null); history.replaceState(null, "", "/"); return welcome(`No party matches “${esc(eventKey)}”. Check the code and try again.`); }
     return welcome("Couldn't load the plan. Check your connection and refresh the page.", false);
   }
   render();

@@ -9,7 +9,8 @@ A party-planning app for a small group of helpers. Built first for Ashleigh's "L
 
 - **Home:** countdown ring, date and time with an add-to-calendar button (Apple, Google, Outlook or any app via an .ics file), venue with a map and a maps button (Apple Maps, Google Maps or Waze), theme and dress code, what's due next, your list, what still needs someone, and recent activity.
 - **Checklist:** To buy, To do and To bring lists, grouped by section. Items have an owner, a due time ("Night before", a calendar date and time, or "Early March"), a store, a link and a cost. Anyone can claim an item.
-- **Guests:** RSVPs and notes.
+- **Needs someone:** every unclaimed item on one page. Tick several and claim them at once, or give them to another helper.
+- **Guests:** RSVPs and notes, plus a guest RSVP link (`/?g=<guest code>`). Guests find their name, say yes or no, and can leave a note. They see the date, venue, theme and dress code, never the guest list or the plan. Each reply shows in Recent activity.
 - **Menu:** food and drinks by section.
 - **Activities:** an order-of-the-day timeline next to activity cards (timing, description, tags, helper, "I'll help").
 - **Ideas:** Canva designs (invitations, signs, menus) shown view-only from their public embed links, and Pinterest boards shown as an in-app feed you can scroll and heart.
@@ -21,6 +22,8 @@ Every change is written to the party's Recent activity with the name of the pers
 ## How access works
 
 There are no accounts. Each party has a secret 24-character share key and a short 6-letter code. Opening `/?k=<key or code>` stores it in the browser and sends it on every request as the `x-event-key` header. Row-level security in Supabase only returns, and only lets you change, rows for the party whose key or code you sent. Anyone with the link can view and edit that party, and nothing else.
+
+Each party also has a separate 6-letter guest code. It opens only the RSVP page and can't read any table. Guests use three database functions instead: `guest_party` (public party details), `guest_lookup` (find your name: needs a whole first name, its first 3+ letters, or a full name, and returns only first name and last initial) and `guest_rsvp` (save the answer, note and activity line). Guest codes and party codes never repeat each other, and RSVPs close after the party date.
 
 ## Stack
 
