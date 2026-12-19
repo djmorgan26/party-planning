@@ -39,7 +39,8 @@ const seed = () => ({
   menu_items: [{ id: "m0", event_id: "e1", section: "Henri's catering", name: "Pasta salad", qty: 2, servings: "20", price_cents: 7400, notes: null, sort: 0 }, { id: "m1", event_id: "e1", section: "Drinks", name: "Ice bags", qty: 3, servings: null, price_cents: null, notes: null, sort: 1 }],
   activities: [{ id: "a0", event_id: "e1", title: "Seeds of Wisdom", description: "Guest book", timing: "During shower", helper: null, needs_helper: true, sort: 0 }],
   expenses: [], inspiration: [{ id: "p0", event_id: "e1", url: "https://www.pinterest.com/ash/baby-shower/", caption: "Vision Board", sort: 0 }], activity: [], pin_loves: [],
-  designs: [{ id: "d0", event_id: "e1", title: "Invitation", url: "https://www.canva.com/design/DAGinvite01/aBcD_eF-12/view?embed", sort: 0, created_at: "2026-12-01T10:00:00Z" }]
+  designs: [{ id: "d0", event_id: "e1", title: "Invitation", url: "https://www.canva.com/design/DAGinvite01/aBcD_eF-12/view?embed", sort: 0, created_at: "2026-12-01T10:00:00Z" }],
+  photos: [{ id: "ph0", event_id: "e1", caption: "Balloon arch", added_by: "Ashleigh", thumb: "data:image/jpeg;base64,VEhVTUI=", full: "data:image/jpeg;base64,RlVMTA==", created_at: "2026-12-02T10:00:00Z" }]
 });
 
 const tick = (ms = 0) => new Promise(r => setTimeout(r, ms));
@@ -70,6 +71,11 @@ async function boot(url = "https://ashleighs-parties.vercel.app/?k=GROWN7#home",
     }
     return { ok: true, json: async () => u.includes("board=") ? { board: { name: "Baby shower", count: 12, owner: "Ashleigh", url: "https://www.pinterest.com/ash/baby-shower/" }, pins: PINS } : { places: [] } };
   };
+  // jsdom can't decode images or draw on a canvas, so stand in for both. A file named "broken" won't open.
+  w.URL.createObjectURL = f => "blob:" + (f && f.name || "x"); w.URL.revokeObjectURL = () => {};
+  w.Image = class { set src(u) { this._s = u; setTimeout(() => { if (/broken/.test(u)) this.onerror && this.onerror(new Error("decode")); else { this.naturalWidth = 3000; this.naturalHeight = 2000; this.onload && this.onload(); } }, 0); } get src() { return this._s; } };
+  w.HTMLCanvasElement.prototype.getContext = function () { return { drawImage() {}, getImageData: (x, y, cw, ch) => ({ data: new Uint8ClampedArray(cw * ch * 4) }) }; };
+  w.HTMLCanvasElement.prototype.toDataURL = function () { return "data:image/jpeg;base64," + "QUJD".repeat(Math.max(1, Math.round(this.width / 40))); };
   w.addEventListener("error", e => errors.push("window error: " + e.message));
   w.addEventListener("unhandledrejection", e => errors.push("unhandled rejection: " + (e.reason && e.reason.stack || e.reason)));
   for (const [k, v] of Object.entries(storage)) w.localStorage.setItem(k, v);
@@ -189,6 +195,34 @@ const actions = fc.oneof(
   fc.nat().map(i => ({ name: "open design full screen " + i, run: async t => { await go(t, "ideas"); await click(t, pick($$(t.d, "[data-act=opendesign]"), i)); } })),
   fc.constant({ name: "close full-screen design", run: async t => { await click(t, t.d.querySelector("#dview:not([hidden]) [data-act=closedesign]")); } }),
   fc.constant({ name: "open design help", run: async t => { await go(t, "ideas"); await click(t, t.d.querySelector("[data-act=designhelp]")); } }),
+  fc.tuple(fc.integer({ min: 1, max: 4 }), fc.nat({ max: 3 }), fc.boolean()).map(([good, bad, viaSheet]) => ({ name: `add ${good} photos and ${bad} broken ones${viaSheet ? " from the add sheet" : ""}`, mut: true, check: "photos", good, run: async t => {
+    await go(t, "ideas");
+    if (viaSheet) await click(t, t.d.querySelector("[data-act=addidea]"));
+    const input = t.d.querySelector(viaSheet ? "#sheet input.photopick" : "#app input.photopick"); if (!input) return false;
+    const files = [...Array.from({ length: good }, (_, i) => new t.w.File(["x"], `p${i}.jpg`, { type: "image/jpeg" })), ...Array.from({ length: bad }, (_, i) => new t.w.File(["x"], `broken${i}.jpg`, { type: "image/jpeg" }))];
+    Object.defineProperty(input, "files", { value: files, configurable: true });
+    t.beforePhotos = t.fake.db.photos.length;
+    input.dispatchEvent(new t.w.Event("change", { bubbles: true }));
+    for (let k = 0; k < 10; k++) { await tick(2); await settle(t.w); }
+  } })),
+  fc.tuple(fc.nat(), fc.nat({ max: 3 })).map(([i, steps]) => ({ name: `open photo ${i} and step ${steps}`, run: async t => {
+    await go(t, "ideas"); if (!(await click(t, pick($$(t.d, "[data-act=photo]"), i)))) return false;
+    await tick(5); await settle(t.w);
+    for (let k = 0; k < steps; k++) await click(t, t.d.querySelector("#viewer:not([hidden]) .vnav.next"));
+  } })),
+  fc.tuple(fc.nat(), fc.oneof(fc.constant(""), text)).map(([i, cap]) => ({ name: `caption photo ${i} ${JSON.stringify(cap)}`, mut: true, run: async t => {
+    await go(t, "ideas"); if (!(await click(t, pick($$(t.d, "[data-act=photo]"), i)))) return false;
+    await click(t, t.d.querySelector("#viewer [data-act=photoedit]")); await fillAndSubmit(t, { caption: cap });
+  } })),
+  fc.nat().map(i => ({ name: "remove photo " + i, mut: true, run: async t => {
+    await go(t, "ideas"); if (!(await click(t, pick($$(t.d, "[data-act=photo]"), i)))) return false;
+    await click(t, t.d.querySelector("#viewer [data-act=photoedit]")); return click(t, t.d.querySelector("[data-act=sheetdel]"));
+  } })),
+  fc.constant({ name: "another device adds a photo", run: async t => {
+    t.fake.db.photos.push({ id: "ext" + t.fake.db.photos.length, event_id: "e1", caption: '<i class="pbt-inject">x</i>', added_by: "Lynn", thumb: "data:image/jpeg;base64,RVhU", full: "data:image/jpeg;base64,RVhURg==", created_at: new Date().toISOString() });
+    await click(t, t.d.querySelector("[data-act=close]")); await click(t, t.d.querySelector("#viewer:not([hidden]) [data-act=closepin]")); await click(t, t.d.querySelector("#dview:not([hidden]) [data-act=closedesign]")); t.d.activeElement && t.d.activeElement.blur && t.d.activeElement.blur();
+    t.d.dispatchEvent(new t.w.Event("visibilitychange")); await tick(5); await settle(t.w);
+  } }),
   fc.tuple(fc.constantFrom("", "14:00", "18:30", "23:00"), fc.constantFrom("", "17:00", "01:00", "14:00")).map(([st, en]) => ({ name: `set times start=${st || "none"} end=${en || "none"}`, mut: true, run: async t => { await go(t, "more"); await click(t, t.d.querySelector("[data-act=details]")); await fillAndSubmit(t, { start_time: st, end_time: en }); } })),
   fc.constantFrom("google", "file", "outlook").map(kind => ({ name: "add to calendar with " + kind, check: "cal", kind, run: async t => { await go(t, "home"); await click(t, t.d.querySelector("[data-act=addcal]")); } })),
   fc.constant({ name: "open in maps", check: "maps", run: async t => { await go(t, "home"); await click(t, t.d.querySelector("[data-act=maps]")); } }),
@@ -310,7 +344,21 @@ function checkRules(t, step) {
   if (dv && !dv.hidden && !(dv.querySelector("iframe") && dv.querySelector("a.dvopen"))) problems.push("full-screen design open without the design or Open in Canva");
   else if (dv && !dv.hidden && !/^https:\/\/www\.canva\.com\/design\/[^?]+\/view$/.test(dv.querySelector("a.dvopen").getAttribute("href"))) problems.push("Open in Canva doesn't go to the design's view page");
   const v = t.d.getElementById("viewer");
-  if (v && !v.hidden && !v.querySelector("img")) problems.push("pin viewer open with no image");
+  if (v && !v.hidden && !v.querySelector("img")) problems.push(`${v.dataset.kind} viewer open with no image`);
+  if (v && !v.hidden && v.dataset.kind === "photo") {
+    const p = db.photos[Number(v.dataset.i)], src = v.querySelector(".vimg img") && v.querySelector(".vimg img").getAttribute("src");
+    if (!p) problems.push("photo viewer shows a photo that isn't saved");
+    else if (src !== p.full && src !== p.thumb) problems.push("photo viewer shows a different picture than the saved photo");
+  }
+  // Photos: one tile per saved photo, each showing that photo's own thumbnail and caption
+  if (t.w.location.hash === "#ideas" && !sheetOpen(t)) {
+    const tiles = $$(t.d, "[data-act=photo]");
+    if (tiles.length !== db.photos.length) problems.push(`ideas shows ${tiles.length} photos, database has ${db.photos.length}`);
+    tiles.forEach((b, k) => { const p = db.photos[k], img = b.querySelector("img"); if (p && img && img.getAttribute("src") !== p.thumb) problems.push("a photo tile shows another photo's picture"); });
+    if (!t.d.querySelector("#app input.photopick")) problems.push("no way to add photos from the Ideas page");
+  }
+  const badPhoto = db.photos.find(p => p.caption != null && !p.caption.trim());
+  if (badPhoto) problems.push("a blank caption was saved instead of none");
   // Item links: only https, always in a new tab, and every item with a link shows its button
   for (const a of $$(t.d, "a.linkbtn")) {
     if (!SAFE_LINK.test(a.getAttribute("href"))) problems.push(`link button points at ${a.getAttribute("href")}`);
@@ -392,6 +440,12 @@ async function runSequence(seq) {
         if (!a.want && added === 0 && !sheetOpen(t)) p.push("refused design closed the sheet without saying why");
         if (!a.want && added === 0 && !t.d.getElementById("toast").textContent.trim()) p.push("refused design showed no message");
       }
+      if (a.check === "photos" && !before.failArmed) {
+        const added = t.fake.db.photos.length - t.beforePhotos;
+        if (t.beforePhotos != null && added !== a.good) p.push(`picked ${a.good} good photos but ${added} were saved`);
+        if (!t.d.getElementById("toast").textContent.trim()) p.push("adding photos showed no message");
+      }
+      t.beforePhotos = null;
       if (a.check === "maps") {
         const e = t.fake.db.events[0], opts = $$(t.d, "#sheet a.calopt");
         if (!e.venue && t.d.querySelector("#app [data-act=maps]")) p.push("maps button shown with no venue");

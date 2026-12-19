@@ -27,6 +27,7 @@ create table public.menu_items (id uuid not null default gen_random_uuid(), even
 
 create table public.pin_loves (id uuid not null default gen_random_uuid(), event_id uuid not null, pin_id text not null, who text not null, created_at timestamp with time zone not null default now());
 create table public.look_photos (event_id uuid not null, photo text not null, updated_at timestamp with time zone not null default now());
+create table public.photos (id uuid not null default gen_random_uuid(), event_id uuid not null, caption text, added_by text, thumb text not null, "full" text not null, created_at timestamp with time zone not null default now());
 create table public.templates (id uuid not null default gen_random_uuid(), slug text not null, kind text not null, name text not null, blurb text, sample_name text, dress_code text, look jsonb, items jsonb not null default '[]'::jsonb, activities jsonb not null default '[]'::jsonb, menu jsonb not null default '[]'::jsonb, sort integer not null default 0);  -- belongs to no party; changed only by migrations
 
 -- Constraints (pk, fk, checks)
@@ -74,6 +75,12 @@ create table public.templates (id uuid not null default gen_random_uuid(), slug 
 -- CHECK (((char_length(photo) <= 300000) AND (photo ~ '^data:image/jpeg;base64,[A-Za-z0-9+/=]+$'::text)))  -- look_photos look_photos_photo_check
 -- PRIMARY KEY (event_id)  -- look_photos look_photos_pkey
 -- FOREIGN KEY (event_id) REFERENCES events(id) ON DELETE CASCADE  -- look_photos look_photos_event_id_fkey
+-- PRIMARY KEY (id)  -- photos photos_pkey
+-- FOREIGN KEY (event_id) REFERENCES events(id) ON DELETE CASCADE  -- photos photos_event_id_fkey
+-- CHECK (((caption IS NULL) OR (char_length(caption) <= 200)))  -- photos photos_caption_check
+-- CHECK (((added_by IS NULL) OR (char_length(added_by) <= 60)))  -- photos photos_added_by_check
+-- CHECK (((char_length(thumb) <= 64000) AND (thumb ~ '^data:image/jpeg;base64,[A-Za-z0-9+/=]+$'::text)))  -- photos photos_thumb_check
+-- CHECK (((char_length("full") <= 460000) AND ("full" ~ '^data:image/jpeg;base64,[A-Za-z0-9+/=]+$'::text)))  -- photos photos_full_check
 -- CHECK (((jsonb_typeof(activities) = 'array'::text) AND (jsonb_array_length(activities) <= 30)))  -- templates templates_activities_check
 -- CHECK ((char_length(blurb) <= 160))  -- templates templates_blurb_check
 -- CHECK ((char_length(dress_code) <= 120))  -- templates templates_dress_code_check
@@ -101,6 +108,7 @@ CREATE UNIQUE INDEX pin_loves_event_id_pin_id_who_key ON public.pin_loves USING 
 CREATE INDEX pin_loves_event_id_idx ON public.pin_loves USING btree (event_id);
 CREATE INDEX designs_event_id_idx ON public.designs USING btree (event_id);
 CREATE INDEX items_event_id_idx ON public.items USING btree (event_id);
+CREATE INDEX photos_event_id_idx ON public.photos USING btree (event_id, created_at);
 
 -- Functions
 -- private.event_matches
@@ -306,5 +314,6 @@ create policy "event members read" on public.activity for SELECT to anon,authent
 create policy "event members" on public.pin_loves for ALL to anon,authenticated using (private.can_access_event(event_id)) with check (private.can_access_event(event_id));
 create policy "event members" on public.items for ALL to anon,authenticated using (private.can_access_event(event_id)) with check (private.can_access_event(event_id));
 create policy "event members" on public.designs for ALL to anon,authenticated using (private.can_access_event(event_id)) with check (private.can_access_event(event_id));
+create policy "event members" on public.photos for ALL to anon,authenticated using (private.can_access_event(event_id)) with check (private.can_access_event(event_id));
 create policy "event members" on public.look_photos for ALL to anon,authenticated using (private.can_access_event(event_id)) with check (private.can_access_event(event_id));
 create policy "anyone reads templates" on public.templates for SELECT to anon,authenticated using (true);

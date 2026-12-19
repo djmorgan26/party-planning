@@ -2,7 +2,7 @@
 // failNext = true makes the next write return an error, to test rollback.
 function makeFake(seed) {
   const db = JSON.parse(JSON.stringify(seed));
-  for (const t of ["events", "helpers", "items", "guests", "menu_items", "activities", "expenses", "inspiration", "designs", "activity", "pin_loves", "look_photos", "templates"]) db[t] = db[t] || [];
+  for (const t of ["events", "helpers", "items", "guests", "menu_items", "activities", "expenses", "inspiration", "designs", "activity", "pin_loves", "look_photos", "photos", "templates"]) db[t] = db[t] || [];
   let n = 1;
   const id = () => "id" + (n++);
   const ctl = { failNext: false, writes: 0, navigatedTo: null, tableCalls: 0 };
@@ -14,10 +14,13 @@ function makeFake(seed) {
     activity: r => typeof r.text === "string" && r.text.length >= 1,
     events: r => r.look == null || (typeof r.look === "object" && !Array.isArray(r.look) && JSON.stringify(r.look).length <= 600 &&
       ["accent", "bg"].every(k => r.look[k] == null || /^#[0-9A-Fa-f]{6}$/.test(r.look[k]))),
-    look_photos: r => typeof r.event_id === "string" && typeof r.photo === "string" && r.photo.length <= 300000 && /^data:image\/jpeg;base64,[A-Za-z0-9+/=]+$/.test(r.photo)
+    look_photos: r => typeof r.event_id === "string" && typeof r.photo === "string" && r.photo.length <= 300000 && /^data:image\/jpeg;base64,[A-Za-z0-9+/=]+$/.test(r.photo),
+    photos: r => typeof r.event_id === "string" && (r.caption == null || [...r.caption].length <= 200) && (r.added_by == null || [...r.added_by].length <= 60) &&
+      typeof r.thumb === "string" && r.thumb.length <= 64000 && /^data:image\/jpeg;base64,[A-Za-z0-9+/=]+$/.test(r.thumb) &&
+      typeof r.full === "string" && r.full.length <= 460000 && /^data:image\/jpeg;base64,[A-Za-z0-9+/=]+$/.test(r.full)
   };
   // Column defaults the live database fills in on insert
-  const DEFAULTS = { items: { done: false } };
+  const DEFAULTS = { items: { done: false }, photos: { caption: null, added_by: null } };
   const refused = { data: null, error: { message: "violates check constraint" } };
   const fail = () => { if (ctl.failNext) { ctl.failNext = false; return { data: null, error: { message: "injected failure" } }; } return null; };
   function from(t) {
@@ -26,7 +29,7 @@ function makeFake(seed) {
     const q = { t, filters: [], ord: null, lim: null, op: "select", payload: null, wantRow: false };
     const run = () => {
       if (q.op === "select") {
-        let rows = db[t].filter(r => q.filters.every(([c, v]) => r[c] === v));
+        let rows = db[t].filter(r => q.filters.every(([c, v, op]) => op === "in" ? v.includes(r[c]) : r[c] === v));
         if (q.ord) rows = [...rows].sort((a, b) => (a[q.ord.c] > b[q.ord.c] ? 1 : a[q.ord.c] < b[q.ord.c] ? -1 : 0) * (q.ord.asc ? 1 : -1));
         if (q.lim) rows = rows.slice(0, q.lim);
         return { data: JSON.parse(JSON.stringify(rows)), error: null };
@@ -45,7 +48,7 @@ function makeFake(seed) {
         db[t].push(row);
         return { data: JSON.parse(JSON.stringify(row)), error: null };
       }
-      const hit = db[t].filter(r => q.filters.every(([c, v]) => r[c] === v));
+      const hit = db[t].filter(r => q.filters.every(([c, v, op]) => op === "in" ? v.includes(r[c]) : r[c] === v));
       if (q.op === "update" && CHECKS[t] && hit.some(r => !CHECKS[t]({ ...r, ...q.payload }))) { ctl.writes--; return refused; }
       if (q.op === "update") hit.forEach(r => Object.assign(r, q.payload));
       if (q.op === "delete") db[t] = db[t].filter(r => !hit.includes(r));
@@ -56,6 +59,7 @@ function makeFake(seed) {
       order(c, o) { q.ord = { c, asc: !o || o.ascending !== false }; return q; },
       limit(k) { q.lim = k; return q; },
       eq(c, v) { q.filters.push([c, v]); return q; },
+      in(c, vs) { q.filters.push([c, vs, "in"]); return q; },
       insert(p) { q.op = "insert"; q.payload = p; return q; },
       upsert(p) { q.op = "upsert"; q.payload = p; return q; },
       update(p) { q.op = "update"; q.payload = p; return q; },

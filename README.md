@@ -13,7 +13,7 @@ A party-planning app for a small group of helpers. Built first for Ashleigh's "L
 - **Guests:** RSVPs and notes, plus a guest RSVP link (`/?g=<guest code>`). Guests find their name, say yes or no, and can leave a note. They see the date, venue, theme and dress code, never the guest list or the plan. Each reply shows in Recent activity.
 - **Menu:** food and drinks by section.
 - **Activities:** an order-of-the-day timeline next to activity cards (timing, description, tags, helper, "I'll help").
-- **Ideas:** Canva designs (invitations, signs, menus) shown view-only from their public embed links, and Pinterest boards shown as an in-app feed you can scroll and heart.
+- **Ideas:** Canva designs (invitations, signs, menus) shown view-only from their public embed links, your own photos (pick several at once from a phone or computer, with optional captions), and Pinterest boards shown as an in-app feed you can scroll and heart.
 - **Budget:** expenses against an optional budget.
 - **Parties:** create a new party (optionally copying lists, activities and menu from another one), switch between parties, and share a link or a 6-letter code.
 
