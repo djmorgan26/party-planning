@@ -13,6 +13,8 @@ function makeFake(seed) {
     guests: r => r.guest_note == null || [...r.guest_note].length <= 300,
     activity: r => typeof r.text === "string" && r.text.length >= 1
   };
+  // Column defaults the live database fills in on insert
+  const DEFAULTS = { items: { done: false } };
   const refused = { data: null, error: { message: "violates check constraint" } };
   const fail = () => { if (ctl.failNext) { ctl.failNext = false; return { data: null, error: { message: "injected failure" } }; } return null; };
   function from(t) {
@@ -29,7 +31,7 @@ function makeFake(seed) {
       const f = fail(); if (f) return f;
       ctl.writes++;
       if (q.op === "insert") {
-        const row = { id: id(), created_at: new Date(Date.now() + n).toISOString(), ...q.payload };
+        const row = { id: id(), created_at: new Date(Date.now() + n).toISOString(), ...(DEFAULTS[t] || {}), ...q.payload };
         if (CHECKS[t] && !CHECKS[t](row)) { ctl.writes--; return refused; }
         db[t].push(row);
         return { data: JSON.parse(JSON.stringify(row)), error: null };

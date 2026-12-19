@@ -112,6 +112,18 @@ a.calopt:active{background:var(--fill)}
 .meter i{display:block;height:100%}
 
 .claim{flex:none;min-height:32px;padding:0 12px;border-radius:999px;background:var(--rose);color:#fff;font-size:14px;font-weight:600}
+.linkbtn{flex:none;width:34px;height:34px;border-radius:50%;display:grid;place-items:center;background:var(--petal);color:var(--rose-ink)}
+.linkbtn:active{background:color-mix(in srgb,var(--petal) 70%,var(--rose) 30%)}
+@media(hover:hover){.linkbtn:hover{background:color-mix(in srgb,var(--petal) 70%,var(--rose) 30%)}}
+.linkbtn + .claim{margin-left:-4px}
+.linkbtn .lbl{display:none}
+@media(min-width:700px){.linkbtn{width:auto;height:32px;padding:0 13px 0 11px;border-radius:999px;display:flex;align-items:center;gap:6px;font-size:14px;font-weight:600;text-decoration:none}.linkbtn .lbl{display:inline}.linkbtn + .claim{margin-left:0}}
+.group > h2:has(.hn){display:flex;justify-content:space-between;gap:12px}
+.group > h2 .hn{font-weight:500;white-space:nowrap}
+.cells > li.pickli{display:flex;align-items:center}
+.pickli .pickrow{flex:1;min-width:0}
+.pickli .linkbtn{margin-right:16px}
+.pickli:has(.pickrow[aria-pressed=true]){background:color-mix(in srgb,var(--petal) 55%,#fff)}
 .empty{padding:22px 16px;text-align:center;color:var(--mute);font-size:15px}
 .empty b{display:block;color:var(--ink);font-size:17px;font-weight:600;margin-bottom:2px}
 .btn{display:flex;align-items:center;justify-content:center;width:100%;min-height:50px;border-radius:14px;background:var(--rose);color:#fff;font-weight:600;font-size:17px}
@@ -155,6 +167,9 @@ a.calopt:active{background:var(--fill)}
 
 .toast{position:fixed;left:50%;bottom:calc(var(--safe-b) + 84px);transform:translate(-50%,10px);background:rgba(40,34,37,.92);color:#fff;padding:10px 16px;border-radius:999px;font-size:15px;opacity:0;transition:opacity .2s,transform .2s;pointer-events:none;z-index:20;white-space:nowrap;max-width:90vw;overflow:hidden;text-overflow:ellipsis}
 .toast.on{opacity:1;transform:translate(-50%,0)}
+.toast.act{pointer-events:auto;display:flex;align-items:center;gap:14px;padding:6px 6px 6px 16px}
+.toast.act span{overflow:hidden;text-overflow:ellipsis}
+.toast button{flex:none;min-height:32px;padding:0 14px;border-radius:999px;background:rgba(255,255,255,.16);color:#FFD3DD;font-size:15px;font-weight:600}
 
 .welcome{min-height:100dvh;display:grid;align-content:center;max-width:440px;margin:0 auto;padding:24px 16px calc(var(--safe-b) + 24px)}
 .welcome h1{font:800 34px/1.1 var(--round);margin:0 0 6px;letter-spacing:-.02em}
