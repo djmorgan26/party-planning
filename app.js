@@ -129,6 +129,7 @@ const I = {
   check: '<path d="m5 12.5 4.2 4.2L19 7"/>',
   balloon: '<ellipse cx="12" cy="9" rx="5.5" ry="6.5"/><path d="m12 15.5-1.2 1.6h2.4zM12 17.1c0 1.8-1.6 2.3-.8 3.9"/>',
   plus: '<path d="M12 5v14M5 12h14"/>',
+  out: '<path d="M14 4h6v6M20 4l-8.5 8.5"/><path d="M18 14v4.5a1.5 1.5 0 0 1-1.5 1.5h-11A1.5 1.5 0 0 1 4 18.5v-11A1.5 1.5 0 0 1 5.5 6H10"/>',
   brush: '<path d="M14.5 4.5 19.5 9.5 11 18l-5-5z"/><path d="M6 13c-2 0-3 1.5-3 3.2 0 1.6-.6 2.6-1 3.3 2.8.4 6.5-.3 7-3.5"/><path d="m16.5 2.5 5 5"/>'
 };
 const svg = (p, w = 2) => `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="${w}" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${p}</svg>`;
@@ -164,6 +165,21 @@ addEventListener("scroll", onScroll, { passive: true });
 
 /* ---------- Item cells ---------- */
 const helperName = n => n || "";
+// Only https links are ever shown as buttons; anything else stays text in the item sheet.
+const safeLink = u => /^https:\/\/[^\s"'<>]+$/i.test(u || "") ? u : "";
+const siteOf = u => { try { return new URL(u).hostname.replace(/^www\./, ""); } catch { return ""; } };
+function linkBtn(i) {
+  const u = safeLink(i.link); if (!u) return "";
+  const site = siteOf(u);
+  return `<a class="linkbtn" href="${esc(u)}" target="_blank" rel="noopener" aria-label="Open the link for ${esc(i.title)}${site ? ` on ${esc(site)}` : ""}" title="${esc(site || "Open link")}">${svg(I.out, 2).replace("<svg", '<svg width="17" height="17"')}<span class="lbl" aria-hidden="true">View item</span></a>`;
+}
+// People paste "amazon.com/…" or http links; save them as https so they open as buttons.
+function tidyLink(v) {
+  let u = clean(v); if (!u) return null;
+  u = u.replace(/^http:\/\//i, "https://");
+  if (!/^[a-z][a-z0-9+.-]*:/i.test(u)) u = "https://" + u.replace(/^\/+/, "");
+  return u;
+}
 function itemCell(i, opts = {}) {
   const sub = [];
   sub.push(i.assignee ? `<span class="who">${esc(i.assignee)}</span>` : `<span class="open">Unclaimed</span>`);
@@ -173,7 +189,7 @@ function itemCell(i, opts = {}) {
   return `<li class="cell${i.done ? " done" : ""}">
     <button class="checkhit" data-act="tick" data-id="${i.id}" aria-label="${i.done ? "Mark not done" : "Mark done"}: ${esc(i.title)}"><span class="check" aria-pressed="${i.done}">${svg(I.check, 3).replace("<svg", '<svg width="14" height="14"')}</span></button>
     <button class="main" data-act="item" data-id="${i.id}" style="text-align:left"><span class="t">${esc(i.title)}</span><span class="s">${sub.join("")}</span></button>
-    ${!i.assignee && !i.done && me ? `<button class="claim" data-act="claim" data-id="${i.id}">Claim</button>` : ""}
+    ${linkBtn(i)}${!i.assignee && !i.done && me ? `<button class="claim" data-act="claim" data-id="${i.id}">Claim</button>` : ""}
   </li>`;
 }
 
@@ -353,12 +369,14 @@ function checklist() {
   if (ui.who === "mine") its = its.filter(i => i.assignee === me);
   if (ui.who === "open") its = its.filter(i => !i.assignee && !i.done);
   const cats = []; its.forEach(i => { const k = i.category || "Other"; let c = cats.find(x => x.k === k); if (!c) cats.push(c = { k, l: [] }); c.l.push(i); });
+  cats.forEach(c => c.l.sort((a, b) => !!a.done - !!b.done));  // finished items sink to the bottom of their section
   const all = S.items.filter(i => i.list === ui.list), d = all.filter(i => i.done).length;
+  const left = c => { const n = c.l.filter(i => !i.done).length; return `<span class="hn">${n ? `${n} left` : "All done"}</span>`; };
   return page("Checklist", `
     <div class="seg" role="group" aria-label="List">${LISTS.map(l => `<button data-act="list" data-v="${l[0]}" aria-pressed="${ui.list === l[0]}">${l[1]}</button>`).join("")}</div>
     <div class="chips" role="group" aria-label="Filter">${[["all", "Everything"], ["mine", "Mine"], ["open", "Unclaimed"]].filter(c => c[0] !== "mine" || me).map(c => `<button data-act="who" data-v="${c[0]}" aria-pressed="${ui.who === c[0]}">${c[1]}</button>`).join("")}</div>
     <p class="lede">${d} of ${all.length} done</p>${needBar()}
-    ${cats.length ? cats.map(c => group(esc(c.k), c.l.map(i => itemCell(i)).join(""))).join("") : group("", emptyCell(ui.who === "mine" ? "Nothing here is yours yet" : ui.who === "open" ? "Everything has an owner" : "This list is empty", "Tap + to add an item."))}
+    ${cats.length ? cats.map(c => group(`<span>${esc(c.k)}</span>${left(c)}`, c.l.map(i => itemCell(i)).join(""))).join("") : group("", emptyCell(ui.who === "mine" ? "Nothing here is yours yet" : ui.who === "open" ? "Everything has an owner" : "This list is empty", "Tap + to add an item."))}
   `, { right: addBtn("additem") });
 }
 
@@ -381,7 +399,7 @@ function claim() {
     if (i.category) sub.push(`<span>${esc(i.category)}</span>`);
     if (i.timing || i.due_date) sub.push(`<span>${whenText(i)}</span>`);
     if (i.store) sub.push(`<span>${esc(i.store)}</span>`);
-    return `<li><button class="cell tap pickrow" data-act="pick" data-id="${i.id}" aria-pressed="${on}"><span class="check" aria-hidden="true" data-on="${on}">${svg(I.check, 3).replace("<svg", '<svg width="14" height="14"')}</span><span class="main"><span class="t">${esc(i.title)}</span>${sub.length ? `<span class="s">${sub.join("")}</span>` : ""}</span></button></li>`;
+    return `<li class="pickli"><button class="cell tap pickrow" data-act="pick" data-id="${i.id}" aria-pressed="${on}"><span class="check" aria-hidden="true" data-on="${on}">${svg(I.check, 3).replace("<svg", '<svg width="14" height="14"')}</span><span class="main"><span class="t">${esc(i.title)}</span>${sub.length ? `<span class="s">${sub.join("")}</span>` : ""}</span></button>${linkBtn(i)}</li>`;
   }).join("");
   const groups = LIST_NAMES.map(l => { const r = rows(l); return r ? group(l[1], r) : ""; }).join("");
   const who = ui.claimFor || me || "";
@@ -916,14 +934,25 @@ const helperOpts = () => [["", "Unclaimed"]].concat(S.helpers.map(h => [h.name, 
 const clean = v => { v = (v ?? "").toString().trim(); return v === "" ? null : v; };
 
 /* ---------- Data writes ---------- */
-function toast(t) { const e = $("#toast"); e.textContent = t; e.classList.add("on"); clearTimeout(toast.h); toast.h = setTimeout(() => e.classList.remove("on"), 2200); }
+// toast(text) or toast(text, { label, run }) for a short-lived action like Undo
+function toast(t, action) {
+  const e = $("#toast"); e.textContent = t; toastAction = action || null;
+  if (action) {
+    const span = document.createElement("span"), b = document.createElement("button");
+    span.textContent = t; b.type = "button"; b.dataset.act = "toastact"; b.textContent = action.label;
+    e.replaceChildren(span, b);
+  }
+  e.classList.toggle("act", !!action); e.classList.add("on");
+  clearTimeout(toast.h); toast.h = setTimeout(() => { e.classList.remove("on", "act"); toastAction = null; }, action ? 5000 : 2200);
+}
+let toastAction = null;
 const FAIL = "Couldn't save. Check your connection and try again.";
 
 async function update(key, id, patch) {
   const row = S[key].find(r => r.id === id); if (!row) return false;
-  const before = { ...row }; Object.assign(row, patch); render();
+  const before = Object.fromEntries(Object.keys(patch).map(k => [k, row[k]])); Object.assign(row, patch); render();
   const { error } = await db.from(TABLES[key]).update(patch).eq("id", id);
-  if (error) { Object.assign(row, before); render(); toast(FAIL); return false; }
+  if (error) { Object.assign(row, before); render(); toast(FAIL); return false; }  // put back exactly the fields this save changed
   return true;
 }
 async function insert(key, row) {
@@ -1022,14 +1051,14 @@ function itemSheet(i) {
        <div class="field" id="newcatrow" hidden><label for="f-newcat">New section</label><input id="f-newcat" name="newcat" placeholder="Like Decorations" autocomplete="off"></div>` +
       sel("Who", "assignee", i.assignee || "", helperOpts())) +
     `<section class="group"><div class="cells">${whenField(i)}</div><p class="foot" id="whenhint">${esc(whenHint(i))}</p></section>` +
-    `<section class="group" id="extras"${(i.store || i.link || i.cost_cents != null) ? "" : " hidden"}><div class="cells">${fld("Store", "store", i.store, 'placeholder="Optional"') + fld("Link", "link", i.link, 'type="url" inputmode="url" placeholder="https://"') + fld("Cost", "cost", i.cost_cents != null ? (i.cost_cents / 100).toFixed(2) : "", 'inputmode="decimal" placeholder="$0"')}</div></section>` +
+    `<section class="group" id="extras"${(i.store || i.link || i.cost_cents != null) ? "" : " hidden"}><div class="cells">${fld("Store", "store", i.store, 'placeholder="Optional"') + fld("Link", "link", i.link, 'inputmode="url" autocapitalize="off" autocorrect="off" spellcheck="false" placeholder="Paste a link to the item"') + fld("Cost", "cost", i.cost_cents != null ? (i.cost_cents / 100).toFixed(2) : "", 'inputmode="decimal" placeholder="$0"')}</div></section>` +
     ((i.store || i.link || i.cost_cents != null) ? "" : `<button type="button" class="morelink" data-act="showextras">Add a store, link or cost</button>`) +
-    (i.link ? `<p style="margin:-14px 16px 22px"><a href="${esc(i.link)}" target="_blank" rel="noopener">Open link</a></p>` : ""),
+    (safeLink(i.link) ? `<div class="options"><a class="btn plain" href="${esc(i.link)}" target="_blank" rel="noopener">Open ${esc(siteOf(i.link) || "link")}</a></div>` : ""),
     {
       onDone: async fd => {
         const title = clean(fd.get("title")); if (!title) { toast("Give the item a name."); return false; }
-        const link = clean(fd.get("link"));
-        if (link && !/^https:\/\//.test(link)) { toast("Links need to start with https://"); return false; }
+        const link = tidyLink(fd.get("link"));
+        if (link && !/^https:\/\/[^\s/"'<>]+\.[^\s"'<>]+$/i.test(link)) { toast("That doesn't look like a web link. Paste the whole address."); return false; }
         const cost = toCents(fd.get("cost")); if (clean(fd.get("cost")) && cost == null) { toast("Cost needs to be a number, like 12.50"); return false; }
         let category = fd.get("category");
         if (category === "__new") { category = clean(fd.get("newcat")); if (!category) { toast("Name the new section."); return false; } }
@@ -1287,7 +1316,14 @@ document.addEventListener("click", async ev => {
       const { data, error } = await db.rpc("claim_item", { item_id: id, who: me });
       if (error) { i.assignee = prev; render(); toast(FAIL); break; }
       if (!data) { const { data: fresh } = await db.from("items").select("*").eq("id", id).single(); if (fresh) Object.assign(i, fresh); render(); toast(fresh?.assignee ? `${fresh.assignee} already claimed it` : "Couldn't claim that"); break; }
-      toast(`You've got ${i.title.toLowerCase()}`); log(`claimed ${i.title}`); break;
+      log(`claimed ${i.title}`);
+      toast(`You've got ${i.title.toLowerCase()}`, { label: "Undo", run: async () => { if (i.assignee === me && await update("items", id, { assignee: null })) { toast(`Unclaimed ${i.title.toLowerCase()}`); log(`unclaimed ${i.title}`); } } });
+      break;
+    }
+    case "toastact": {
+      const a = toastAction; toastAction = null; clearTimeout(toast.h); $("#toast").classList.remove("on", "act");
+      if (a) await a.run();
+      break;
     }
     case "help": { if (!me) { whoSheet(true); break; } const a = find("acts", id); if (await update("acts", id, { helper: me })) { toast(`Thanks! You're helping with ${a.title}`); log(`is helping with ${a.title}`); } break; }
     case "item": itemSheet(find("items", id)); break;

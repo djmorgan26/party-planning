@@ -16,6 +16,8 @@ function makeFake(seed) {
       ["accent", "bg"].every(k => r.look[k] == null || /^#[0-9A-Fa-f]{6}$/.test(r.look[k]))),
     look_photos: r => typeof r.event_id === "string" && typeof r.photo === "string" && r.photo.length <= 300000 && /^data:image\/jpeg;base64,[A-Za-z0-9+/=]+$/.test(r.photo)
   };
+  // Column defaults the live database fills in on insert
+  const DEFAULTS = { items: { done: false } };
   const refused = { data: null, error: { message: "violates check constraint" } };
   const fail = () => { if (ctl.failNext) { ctl.failNext = false; return { data: null, error: { message: "injected failure" } }; } return null; };
   function from(t) {
@@ -38,7 +40,7 @@ function makeFake(seed) {
         return { data: null, error: null };
       }
       if (q.op === "insert") {
-        const row = { id: id(), created_at: new Date(Date.now() + n).toISOString(), ...q.payload };
+        const row = { id: id(), created_at: new Date(Date.now() + n).toISOString(), ...(DEFAULTS[t] || {}), ...q.payload };
         if (CHECKS[t] && !CHECKS[t](row)) { ctl.writes--; return refused; }
         db[t].push(row);
         return { data: JSON.parse(JSON.stringify(row)), error: null };

@@ -36,7 +36,7 @@ def seed(long):
                     "venue_address": "400 Active Oval, Atlanta, Georgia" if long else None, "venue_lat": None, "venue_lng": None, "budget_cents": 50000 if long else None}],
         "helpers": [{"id": f"h{i}", "event_id": "e1", "name": n, "is_owner": i == 0, "sort": i} for i, n in enumerate(["Ashleigh", "Jen", L("Mary Brittany Schmitz"), "Group"])],
         "items": [{"id": f"i{i}", "event_id": "e1", "list": l, "category": c, "title": L(t), "assignee": a, "timing": tm, "done": d, "store": L("Trader Joe's") if long else None,
-                   "link": None, "cost_cents": 123456 if long else None, "sort": i}
+                   "link": "https://www.amazon.com/dp/B0LONGLINK" if i in (0, 3) else None, "cost_cents": 123456 if long else None, "sort": i}
                   for i, (l, c, t, a, tm, d) in enumerate([("buy", "Food & drink", "Napkins", None, "Mid Feb", False), ("do", "Planning", "DIY invites", "Ashleigh", "Early Jan", False),
                                                            ("do", "Planning", "Plan games", "Ashleigh", "Early March", True), ("bring", "Supplies", "Wine chiller", None, None, False),
                                                            ("bring", "Supplies", "Linens and table settings", "Jen", None, False)])],
@@ -65,7 +65,7 @@ CHECK = r"""
   const overlap = (a, b) => { const x = r(a), y = r(b); return x.left < y.right - 1 && y.left < x.right - 1 && x.top < y.bottom - 1 && y.top < x.bottom - 1; };
   for (const cell of document.querySelectorAll(".cell")) {
     const t = cell.querySelector(".t"); if (!t || !vis(t)) continue;
-    for (const btn of cell.querySelectorAll(".claim, .pill, .v")) if (vis(btn) && overlap(t, btn)) bad.push(`${name(t)} overlaps ${name(btn)}`);
+    for (const btn of cell.querySelectorAll(".claim, .linkbtn, .pill, .v")) if (vis(btn) && overlap(t, btn)) bad.push(`${name(t)} overlaps ${name(btn)}`);
   }
   const dv = document.querySelector("#dview:not([hidden])");
   if (dv) { const t = dv.querySelector(".dvtitle"); for (const b of dv.querySelectorAll(".vbtn, .dvopen")) if (overlap(t, b)) bad.push(`design title ${name(t)} overlaps ${name(b)}`);

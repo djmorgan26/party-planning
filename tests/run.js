@@ -30,10 +30,10 @@ const seed = () => ({
   helpers: ["Ashleigh", "Jen", "Lynn", "Group"].map((name, i) => ({ id: "h" + i, event_id: "e1", name, is_owner: i === 0, sort: i })),
   items: [
     ["buy", "Food & drink", "Napkins", null, "Mid Feb", false], ["buy", "Decorations", "Balloons", "Lynn", "Early March", false],
-    ["do", "Planning", "DIY invites", "Ashleigh", "Early Jan", false], ["do", "Planning", "Plan games", "Ashleigh", "Early March", true],
+    ["do", "Planning", "Plan games", "Ashleigh", "Early March", true], ["do", "Planning", "DIY invites", "Ashleigh", "Early Jan", false],
     ["do", "Night before", "Package favors", "Group", "Night before", false], ["bring", "Supplies", "Wine chiller", null, null, false],
     ["bring", "Supplies", "Serving dishes", "Jen", null, false], ["bring", "Supplies", "Drink pitchers", null, null, false]
-  ].map((r, i) => ({ id: "i" + i, event_id: "e1", list: r[0], category: r[1], title: r[2], assignee: r[3], timing: r[4], done: r[5], store: null, link: null, cost_cents: null, sort: i })),
+  ].map((r, i) => ({ id: "i" + i, event_id: "e1", list: r[0], category: r[1], title: r[2], assignee: r[3], timing: r[4], done: r[5], store: null, link: ({ 0: "https://www.amazon.com/dp/B0NAPKINS", 7: "https://www.target.com/p/pitcher" })[i] || null, cost_cents: null, sort: i })),
   guests: [["Anna", "Loyd", "Yes", "Yes"], ["Karen", null, "Maybe", null], ["Rachel", "Rikard", "No", "No"], ["Jo?", null, "Maybe", null], ["Logan", "Helms", "Yes", null]]
     .map((g, i) => ({ id: "g" + i, event_id: "e1", first_name: g[0], last_name: g[1], likely: g[2], rsvp: g[3], notes: null, sort: i })),
   menu_items: [{ id: "m0", event_id: "e1", section: "Henri's catering", name: "Pasta salad", qty: 2, servings: "20", price_cents: 7400, notes: null, sort: 0 }, { id: "m1", event_id: "e1", section: "Drinks", name: "Ice bags", qty: 3, servings: null, price_cents: null, notes: null, sort: 1 }],
@@ -116,6 +116,19 @@ const CANVA = [
   ["empty", "", null]
 ];
 
+// ---------- item links people might type, and what should be saved ("" = cleared, null = refused) ----------
+const LINKS = [
+  ["full link", "https://www.amazon.com/dp/B0ABC123?th=1", "https://www.amazon.com/dp/B0ABC123?th=1"],
+  ["link without https", "amazon.com/dp/B0ABC123", "https://amazon.com/dp/B0ABC123"],
+  ["http link", "http://target.com/p/vase", "https://target.com/p/vase"],
+  ["short link with spaces around it", "  a.co/d/7xYz  ", "https://a.co/d/7xYz"],
+  ["script link", "javascript:alert(1)", null],
+  ["link that breaks out of HTML", 'https://x.com/"><img class="pbt-inject" src=x>', null],
+  ["plain words", "the pink ones", null],
+  ["blank", "", ""]
+];
+const SAFE_LINK = /^https:\/\/[^\s"'<>]+$/i;
+
 // ---------- actions: [description, mutates?, fn] ----------
 const actions = fc.oneof(
   fc.constantFrom("home", "checklist", "guests", "more", "menu", "activities", "ideas", "budget").map(v => ({ name: "view " + v, run: t => go(t, v) })),
@@ -191,6 +204,16 @@ const actions = fc.oneof(
   fc.constant({ name: "open the needs-someone page from the checklist", run: async t => { await go(t, "checklist"); const a = t.d.querySelector("a.needbar"); if (a) await go(t, "claim"); } }),
   fc.constant({ name: "clear claim picks", run: async t => { await go(t, "claim"); await click(t, t.d.querySelector("[data-act=pickclear]")); } }),
   fc.constantFrom("guests", "more").map(v => ({ name: "open guest RSVP link from " + v, run: async t => { await go(t, v); await click(t, t.d.querySelector("[data-act=guestlink]")); } })),
+  fc.tuple(fc.nat(), fc.constantFrom(...LINKS)).map(([i, [kind, typed, want]]) => ({ name: `set item ${i} link to ${kind}`, mut: true, check: "link", want, run: async t => {
+    await go(t, "checklist"); const b = pick($$(t.d, "[data-act=item]"), i); if (!b) return false;
+    t.linkItem = { id: b.dataset.id, before: t.fake.db.items.find(x => x.id === b.dataset.id)?.link ?? null };
+    await click(t, b); await fillAndSubmit(t, { link: typed });
+  } })),
+  fc.nat().map(i => ({ name: "claim then undo " + i, mut: true, check: "undo", run: async t => {
+    await go(t, "home"); const b = pick($$(t.d, "[data-act=claim]"), i); if (!b) return false;
+    t.undo = b.dataset.id; await click(t, b); await tick(5); await settle(t.w);
+    await click(t, t.d.querySelector("#toast [data-act=toastact]")); await tick(5); await settle(t.w);
+  } })),
   fc.tuple(fc.option(fc.constantFrom("blush", "garden", "lavender", "lemonade", "peach", "berry", "seaside", "little-blue", "champagne", "winter"), { nil: null }), fc.option(fc.constantFrom("rounded", "serif", "clean"), { nil: null }),
     fc.option(fc.constantFrom("#000000", "#FFFFFF", "#F2E94E", "#1B4D3E", "#ff00aa", "#7a7a7a"), { nil: null }), fc.option(fc.constantFrom("#000000", "#FFFFFF", "#101820", "#fdf0f5"), { nil: null }), fc.boolean(), fc.boolean(),
     fc.option(fc.constantFrom("#000000", "#A9BC8C", "#ffffff"), { nil: null }), fc.option(fc.constantFrom("confetti", "stripe", "gingham", "dots", "plain"), { nil: null }))
@@ -288,6 +311,22 @@ function checkRules(t, step) {
   else if (dv && !dv.hidden && !/^https:\/\/www\.canva\.com\/design\/[^?]+\/view$/.test(dv.querySelector("a.dvopen").getAttribute("href"))) problems.push("Open in Canva doesn't go to the design's view page");
   const v = t.d.getElementById("viewer");
   if (v && !v.hidden && !v.querySelector("img")) problems.push("pin viewer open with no image");
+  // Item links: only https, always in a new tab, and every item with a link shows its button
+  for (const a of $$(t.d, "a.linkbtn")) {
+    if (!SAFE_LINK.test(a.getAttribute("href"))) problems.push(`link button points at ${a.getAttribute("href")}`);
+    if (a.target !== "_blank" || !/noopener/.test(a.rel)) problems.push("a link button doesn't open safely in a new tab");
+  }
+  if (!sheetOpen(t)) for (const b of $$(t.d, "#app [data-act=item], #app [data-act=pick]")) {
+    const it = db.items.find(i => i.id === b.dataset.id); if (!it) continue;
+    const shown = !!b.closest("li").querySelector("a.linkbtn"), want = SAFE_LINK.test(it.link || "");
+    if (shown !== want) { problems.push(want ? `${it.title} has a link but no link button` : `${it.title} shows a link button with no link`); break; }
+  }
+  if (t.w.location.hash === "#checklist" && !sheetOpen(t)) {
+    for (const g of $$(t.d, "#app .group")) {
+      const done = $$(g, ".cells > li.cell").map(li => li.classList.contains("done"));
+      if (done.some((d, k) => d && done.slice(k + 1).some(x => !x))) { problems.push("a finished item sits above an unfinished one in its section"); break; }
+    }
+  }
   if (t.w.location.hash === "#claim" && !sheetOpen(t)) {
     const rows = $$(t.d, "[data-act=pick]").length, open = db.items.filter(i => !i.assignee && !i.done).length;
     if (rows !== open) problems.push(`needs-someone page lists ${rows} items, database has ${open} without an owner`);
@@ -372,6 +411,19 @@ async function runSequence(seq) {
         if (!t.d.getElementById("toast").textContent.trim()) p.push("claiming several items showed no message");
       }
       t.claim = null;
+      if (a.check === "link" && t.linkItem && !before.failArmed) {
+        const it = t.fake.db.items.find(x => x.id === t.linkItem.id);
+        if (it && a.want === null && it.link !== t.linkItem.before) p.push(`a bad link was saved: ${it.link}`);
+        if (it && a.want === null && !t.d.getElementById("toast").textContent.trim()) p.push("a refused link showed no message");
+        if (it && a.want === "" && it.link !== null) p.push(`clearing the link left ${it.link}`);
+        if (it && a.want && it.link !== a.want) p.push(`typed a link but saved ${it.link} instead of ${a.want}`);
+      }
+      t.linkItem = null;
+      if (a.check === "undo" && t.undo && !before.failArmed) {
+        const it = t.fake.db.items.find(x => x.id === t.undo);
+        if (it && it.assignee) p.push(`Undo after claiming left ${it.title} with ${it.assignee}`);
+      }
+      t.undo = null;
       if (t.skipWhen) { t.skipWhen = false; t.lastItem = null; }
       if (a.check === "when" && t.lastItem) {
         const it = t.lastItem;
