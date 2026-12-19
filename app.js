@@ -292,11 +292,6 @@ function mapsSheet(e = S.event) {
     `<p class="lede" style="margin:4px 4px 14px">Get directions to ${esc([e.venue, e.venue_address].filter(Boolean).join(", "))}.</p>` +
     group("", (/Android/i.test(navigator.userAgent) ? google + apple : apple + google) + opt(l.waze, "Waze", "Turn-by-turn driving")));
 }
-function mapCard(e = S.event) {
-  if (!e.venue || e.venue_lat == null || e.venue_lng == null) return "";
-  const img = `${CFG.supabaseUrl}/functions/v1/places?map=${Number(e.venue_lat).toFixed(5)},${Number(e.venue_lng).toFixed(5)}`;
-  return `<section class="mapcard"><button class="mapimg" data-act="maps" aria-label="Open ${esc(e.venue)} in maps"><img src="${esc(img)}" alt="Map showing ${esc(e.venue)}" loading="lazy" onerror="this.closest('.mapcard').remove()"></button><p class="mapattr">Map: Geoapify, © OpenStreetMap contributors</p></section>`;
-}
 let venueResults = [], venueTimer = null, nearMe = null;
 function placeLabel(a) {
   const street = [a.housenumber, a.street].filter(Boolean).join(" ");
@@ -1457,7 +1452,6 @@ function guestRender() {
         ${e.venue ? `<span class="dateline"><span class="gvenue"><b>${esc(e.venue)}</b>${e.venue_address ? `<span>${esc(e.venue_address)}</span>` : ""}</span><button class="calbtn" data-act="maps" aria-label="Open in maps" title="Open in maps">${svg(I.map, 1.9)}</button></span>` : ""}</div>
       ${D && days >= 0 ? `<button type="button" class="add-inline" data-act="gcal">Add to calendar</button>` : ""}
     </div></section>
-    ${mapCard(e)}
     ${look.length ? `<section class="look">${look.map(([icon, label, val]) => `<div class="lookrow"><span class="lookicon">${icon}</span><span class="main"><span class="s">${label}</span><span class="t">${esc(val)}</span></span></div>`).join("")}</section>` : ""}
     <section class="rsvp" id="rsvp">${guestStep()}</section>
   </div>`;
