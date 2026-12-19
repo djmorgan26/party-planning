@@ -11,7 +11,7 @@ create table public.activity (id uuid not null default gen_random_uuid(), event_
 
 create table public.designs (id uuid not null default gen_random_uuid(), event_id uuid not null, title text not null, url text not null, sort integer not null default 0, created_at timestamp with time zone not null default now());
 
-create table public.events (id uuid not null default gen_random_uuid(), share_key text not null default replace(replace(rtrim(encode(gen_random_bytes(18), 'base64'::text), '='::text), '+'::text, '-'::text), '/'::text, '_'::text), name text not null, kind text not null default 'Party'::text, honoree text, event_date date, start_time time without time zone, venue text, budget_cents integer, notes text, created_at timestamp with time zone not null default now(), code text not null default private.new_code(), venue_address text, venue_lat double precision, venue_lng double precision, theme text, dress_code text, end_time time without time zone, guest_code text not null default private.new_code());
+create table public.events (id uuid not null default gen_random_uuid(), share_key text not null default replace(replace(rtrim(encode(gen_random_bytes(18), 'base64'::text), '='::text), '+'::text, '-'::text), '/'::text, '_'::text), name text not null, kind text not null default 'Party'::text, honoree text, event_date date, start_time time without time zone, venue text, budget_cents integer, notes text, created_at timestamp with time zone not null default now(), code text not null default private.new_code(), venue_address text, venue_lat double precision, venue_lng double precision, theme text, dress_code text, end_time time without time zone, guest_code text not null default private.new_code(), look jsonb);
 
 create table public.expenses (id uuid not null default gen_random_uuid(), event_id uuid not null, item text not null, person text, cost_cents integer not null, created_at timestamp with time zone not null default now());
 
@@ -26,6 +26,7 @@ create table public.items (id uuid not null default gen_random_uuid(), event_id 
 create table public.menu_items (id uuid not null default gen_random_uuid(), event_id uuid not null, section text not null, name text not null, qty numeric, servings text, price_cents integer, notes text, sort integer not null default 0);
 
 create table public.pin_loves (id uuid not null default gen_random_uuid(), event_id uuid not null, pin_id text not null, who text not null, created_at timestamp with time zone not null default now());
+create table public.look_photos (event_id uuid not null, photo text not null, updated_at timestamp with time zone not null default now());
 
 -- Constraints (pk, fk, checks)
 -- PRIMARY KEY (id)  -- events events_pkey
@@ -68,6 +69,10 @@ create table public.pin_loves (id uuid not null default gen_random_uuid(), event
 -- FOREIGN KEY (event_id) REFERENCES events(id) ON DELETE CASCADE  -- designs designs_event_id_fkey
 -- CHECK (((char_length(title) >= 1) AND (char_length(title) <= 80)))  -- designs designs_title_check
 -- CHECK (((char_length(url) <= 500) AND (url ~ '^https://www\.canva\.com/design/[A-Za-z0-9_-]+/[A-Za-z0-9_-]+/view\?embed$'::text)))  -- designs designs_url_check
+-- CHECK (((look IS NULL) OR ((jsonb_typeof(look) = 'object'::text) AND (pg_column_size(look) <= 600) AND (COALESCE((look ->> 'accent'::text), '#000000'::text) ~ '^#[0-9A-Fa-f]{6}$'::text) AND (COALESCE((look ->> 'bg'::text), '#000000'::text) ~ '^#[0-9A-Fa-f]{6}$'::text))))  -- events events_look_check
+-- CHECK (((char_length(photo) <= 300000) AND (photo ~ '^data:image/jpeg;base64,[A-Za-z0-9+/=]+$'::text)))  -- look_photos look_photos_photo_check
+-- PRIMARY KEY (event_id)  -- look_photos look_photos_pkey
+-- FOREIGN KEY (event_id) REFERENCES events(id) ON DELETE CASCADE  -- look_photos look_photos_event_id_fkey
 
 -- Indexes
 CREATE UNIQUE INDEX events_code_key ON public.events USING btree (code);
@@ -166,16 +171,17 @@ CREATE OR REPLACE FUNCTION public.create_event(p_name text, p_kind text, p_honor
  SECURITY DEFINER
  SET search_path TO ''
 AS $function$
-declare e public.events; src uuid;
+declare e public.events; src uuid; src_look jsonb;
 begin
   if coalesce(trim(p_name), '') = '' then raise exception 'name required'; end if;
   insert into public.events(name, kind, honoree, event_date)
     values (trim(p_name), coalesce(nullif(trim(p_kind), ''), 'Party'), nullif(trim(p_honoree), ''), p_date)
     returning * into e;
   if coalesce(p_copy_from, '') <> '' then
-    select id into src from public.events s where s.share_key = p_copy_from or s.code = upper(p_copy_from);
+    select id, look into src, src_look from public.events s where s.share_key = p_copy_from or s.code = upper(p_copy_from);
   end if;
   if src is not null then
+    if src_look is not null then update public.events set look = src_look - 'photo' where id = e.id; end if;
     insert into public.helpers(event_id, name, is_owner, sort) select e.id, name, is_owner, sort from public.helpers where event_id = src;
     insert into public.items(event_id, list, category, title, timing, store, link, sort)
       select e.id, list, category, title, timing, store, link, sort from public.items where event_id = src;
@@ -202,7 +208,8 @@ CREATE OR REPLACE FUNCTION public.guest_party(p_code text)
 AS $function$
   select json_build_object('name', e.name, 'kind', e.kind, 'honoree', e.honoree, 'event_date', e.event_date, 'start_time', e.start_time, 'end_time', e.end_time,
     'venue', e.venue, 'venue_address', e.venue_address, 'venue_lat', e.venue_lat, 'venue_lng', e.venue_lng,
-    'theme', e.theme, 'dress_code', e.dress_code)
+    'theme', e.theme, 'dress_code', e.dress_code, 'look', e.look,
+    'photo', (select p.photo from public.look_photos p where p.event_id = e.id))
   from public.events e where e.guest_code = upper(trim(p_code)) and length(trim(p_code)) >= 6
 $function$
 ;
@@ -271,3 +278,4 @@ create policy "event members read" on public.activity for SELECT to anon,authent
 create policy "event members" on public.pin_loves for ALL to anon,authenticated using (private.can_access_event(event_id)) with check (private.can_access_event(event_id));
 create policy "event members" on public.items for ALL to anon,authenticated using (private.can_access_event(event_id)) with check (private.can_access_event(event_id));
 create policy "event members" on public.designs for ALL to anon,authenticated using (private.can_access_event(event_id)) with check (private.can_access_event(event_id));
+create policy "event members" on public.look_photos for ALL to anon,authenticated using (private.can_access_event(event_id)) with check (private.can_access_event(event_id));
