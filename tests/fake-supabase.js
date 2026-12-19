@@ -2,7 +2,7 @@
 // failNext = true makes the next write return an error, to test rollback.
 function makeFake(seed) {
   const db = JSON.parse(JSON.stringify(seed));
-  for (const t of ["events", "helpers", "items", "guests", "menu_items", "activities", "expenses", "inspiration", "designs", "activity", "pin_loves"]) db[t] = db[t] || [];
+  for (const t of ["events", "helpers", "items", "guests", "menu_items", "activities", "expenses", "inspiration", "designs", "activity", "pin_loves", "look_photos"]) db[t] = db[t] || [];
   let n = 1;
   const id = () => "id" + (n++);
   const ctl = { failNext: false, writes: 0, navigatedTo: null, tableCalls: 0 };
@@ -11,7 +11,10 @@ function makeFake(seed) {
     designs: r => typeof r.title === "string" && r.title.length >= 1 && [...r.title].length <= 80 &&
       typeof r.url === "string" && r.url.length <= 500 && /^https:\/\/www\.canva\.com\/design\/[A-Za-z0-9_-]+\/[A-Za-z0-9_-]+\/view\?embed$/.test(r.url),
     guests: r => r.guest_note == null || [...r.guest_note].length <= 300,
-    activity: r => typeof r.text === "string" && r.text.length >= 1
+    activity: r => typeof r.text === "string" && r.text.length >= 1,
+    events: r => r.look == null || (typeof r.look === "object" && !Array.isArray(r.look) && JSON.stringify(r.look).length <= 600 &&
+      ["accent", "bg"].every(k => r.look[k] == null || /^#[0-9A-Fa-f]{6}$/.test(r.look[k]))),
+    look_photos: r => typeof r.event_id === "string" && typeof r.photo === "string" && r.photo.length <= 300000 && /^data:image\/jpeg;base64,[A-Za-z0-9+/=]+$/.test(r.photo)
   };
   // Column defaults the live database fills in on insert
   const DEFAULTS = { items: { done: false } };
@@ -30,6 +33,12 @@ function makeFake(seed) {
       }
       const f = fail(); if (f) return f;
       ctl.writes++;
+      if (q.op === "upsert") {  // look_photos is keyed by event_id
+        if (CHECKS[t] && !CHECKS[t](q.payload)) { ctl.writes--; return refused; }
+        const old = db[t].find(r => r.event_id === q.payload.event_id);
+        if (old) Object.assign(old, q.payload); else db[t].push({ ...q.payload });
+        return { data: null, error: null };
+      }
       if (q.op === "insert") {
         const row = { id: id(), created_at: new Date(Date.now() + n).toISOString(), ...(DEFAULTS[t] || {}), ...q.payload };
         if (CHECKS[t] && !CHECKS[t](row)) { ctl.writes--; return refused; }
@@ -48,6 +57,7 @@ function makeFake(seed) {
       limit(k) { q.lim = k; return q; },
       eq(c, v) { q.filters.push([c, v]); return q; },
       insert(p) { q.op = "insert"; q.payload = p; return q; },
+      upsert(p) { q.op = "upsert"; q.payload = p; return q; },
       update(p) { q.op = "update"; q.payload = p; return q; },
       delete() { q.op = "delete"; return q; },
       maybeSingle() { const r = run(); return Promise.resolve({ data: r.data ? (Array.isArray(r.data) ? r.data[0] || null : r.data) : null, error: r.error }); },
@@ -69,7 +79,8 @@ function makeFake(seed) {
     if (name === "guest_party") {
       const e = guestEvent(args.p_code); if (!e) return Promise.resolve({ data: null, error: null });
       const pick = ["name", "kind", "honoree", "event_date", "start_time", "end_time", "venue", "venue_address", "venue_lat", "venue_lng", "theme", "dress_code"];
-      return Promise.resolve({ data: Object.fromEntries(pick.map(k => [k, e[k] ?? null])), error: null });
+      const ph = db.look_photos.find(r => r.event_id === e.id);
+      return Promise.resolve({ data: { ...Object.fromEntries(pick.map(k => [k, e[k] ?? null])), look: e.look ?? null, photo: ph ? ph.photo : null }, error: null });
     }
     if (name === "guest_lookup") {
       const e = guestEvent(args.p_code), q = String(args.p_name || "").trim().replace(/\s+/g, " ").toLowerCase(), w = q.split(" ")[0];
