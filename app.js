@@ -170,42 +170,40 @@ function itemCell(i, opts = {}) {
 /* ---------- Views ---------- */
 const shirt = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" aria-hidden="true"><path d="M8.5 3.5 4 6l-1.5 4.5 3 1.3L6.5 10v10.5h11V10l1 1.8 3-1.3L20 6l-4.5-2.5c-.5 1.6-1.9 2.6-3.5 2.6s-3-1-3.5-2.6z"/></svg>';
 const palette = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="M12 3a9 9 0 1 0 0 18c1.2 0 1.8-.8 1.8-1.7 0-1.3-1.1-1.6-1.1-2.7 0-.9.7-1.6 1.7-1.6h2.1A4.5 4.5 0 0 0 21 10.5C21 6.4 17 3 12 3z"/><circle cx="7.5" cy="11" r="1"/><circle cx="10" cy="7" r="1"/><circle cx="14.5" cy="7" r="1"/></svg>';
-function lookCard() {
-  const e = S.event;
-  if (!e.theme && !e.dress_code) return `<button class="lookadd" data-act="look">${palette}<span class="lt"><b>Add a theme or dress code</b><span>Let everyone know the colors and what to wear.</span></span>${chev}</button>`;
-  const row = (icon, label, val, ph) => `<button class="lookrow" data-act="look"><span class="lookicon">${icon}</span><span class="main"><span class="s">${label}</span><span class="t${val ? "" : " ph"}">${esc(val || ph)}</span></span></button>`;
-  return `<section class="look">${row(palette, "Theme", e.theme, "Add a theme")}${row(shirt, "Dress code", e.dress_code, "Add a dress code")}</section>`;
-}
 function home() {
-  const D = evDate(), its = S.items, done = its.filter(i => i.done).length, pct = its.length ? done / its.length : 0;
+  const D = evDate(), its = S.items, done = its.filter(i => i.done).length;
   const days = D ? Math.round((D - today()) / MS) : null;
-  const g = S.guests, yes = g.filter(x => x.rsvp === "Yes").length, no = g.filter(x => x.rsvp === "No").length;
+  const yes = S.guests.filter(x => x.rsvp === "Yes").length;
   const spent = S.exp.reduce((s, e) => s + e.cost_cents, 0) + S.menu.reduce((s, m) => s + (m.price_cents || 0), 0);
   const up = its.filter(i => !i.done && itemDue(i)).sort((a, b) => itemDue(a) - itemDue(b)).slice(0, 5);
   const mine = me ? its.filter(i => i.assignee === me && !i.done) : [];
   const open = its.filter(i => !i.assignee && !i.done && i.list === "bring");
   const helpActs = S.acts.filter(a => a.needs_helper && !a.helper);
-  const C = 2 * Math.PI * 50;
   const e = S.event;
-  const hero = `<section class="hero">
-    <div class="ring" role="img" aria-label="${Math.round(pct * 100)}% of the checklist done">
-      <svg viewBox="0 0 112 112"><circle cx="56" cy="56" r="50" fill="none" stroke="var(--petal)" stroke-width="10"/><circle cx="56" cy="56" r="50" fill="none" stroke="var(--rose)" stroke-width="10" stroke-linecap="round" stroke-dasharray="${C}" stroke-dashoffset="${C * (1 - pct)}"/></svg>
-      <div class="n">${D ? `<b>${Math.max(days, 0)}</b><span>${days === 1 ? "day to go" : "days to go"}</span>` : `<b>—</b><span>no date yet</span>`}</div>
-    </div>
-    <div>
-      <div class="kind">${esc(e.kind)}${e.honoree ? ` for ${esc(e.honoree)}` : ""}</div>
-      <h2>${esc(e.name)}</h2>
-      <div class="facts">
-        ${D ? `<span class="dateline"><span>${D.toLocaleDateString("en-US", { weekday: "long", month: "long", day: "numeric" })}${e.start_time ? ` at ${fmtTime(e.start_time)}${e.end_time ? `\u2013${fmtTime(e.end_time)}` : ""}` : ""}</span><button class="calbtn" data-act="addcal" aria-label="Add to calendar" title="Add to calendar">${svg(I.calAdd, 1.9)}</button></span>` : `<button class="add-inline" data-act="details">Add the date</button>`}
-        ${D && !e.start_time ? `<button class="add-inline" data-act="details">Add a start time</button>` : ""}
-        ${e.venue ? `<span class="dateline"><button class="venue-line" data-act="venue"><b>${esc(e.venue)}</b>${e.venue_address ? `<span>${esc(e.venue_address)}</span>` : ""}</button><button class="calbtn" data-act="maps" aria-label="Open in maps" title="Open in maps">${svg(I.map, 1.9)}</button></span>` : `<button class="add-inline" data-act="venue">Add the venue</button>`}
-      </div>
-    </div>
-  </section>${mapCard()}${lookCard()}`;
+  const count = days == null || days < 0 ? "" : days === 0 ? "Today's the day" : `${days} ${days === 1 ? "day" : "days"} to go`;
+  // each row: tapping the text edits it, the round button beside it acts on it
+  const fact = (icon, act, title, sub, btn) => `<div class="invfact"><button class="main" data-act="${act}"><span class="invic">${svg(icon, 1.9)}</span><span class="invft"><b>${title}</b>${sub ? `<span>${sub}</span>` : ""}</span></button>${btn || ""}</div>`;
+  const when = D
+    ? fact(I.cal, "details", esc(D.toLocaleDateString("en-US", { weekday: "long", month: "long", day: "numeric" })), e.start_time ? `${fmtTime(e.start_time)}${e.end_time ? `\u2013${fmtTime(e.end_time)}` : ""}` : `<span class="ph">Add a start time</span>`,
+      `<button class="calbtn" data-act="addcal" aria-label="Add to calendar" title="Add to calendar">${svg(I.calAdd, 1.9)}</button>`)
+    : fact(I.cal, "details", `<span class="ph">Add the date</span>`, "So everyone knows when to come.");
+  const where = e.venue
+    ? fact(I.map, "venue", esc(e.venue), esc(e.venue_address || ""), `<button class="calbtn" data-act="maps" aria-label="Open in maps" title="Open in maps">${svg(I.map, 1.9)}</button>`)
+    : fact(I.map, "venue", `<span class="ph">Add the venue</span>`, "A restaurant, a park or a home address.");
+  const chip = (label, val, ph) => val ? `<button class="invchip" data-act="look"><span>${label}</span> ${esc(val)}</button>` : `<button class="invchip add" data-act="look">${ph}</button>`;
+  const look = !e.theme && !e.dress_code ? chip("", "", "+ Add a theme or dress code") : chip("Theme", e.theme, "+ Add a theme") + chip("Dress code", e.dress_code, "+ Add a dress code");
+  const hero = `<section class="invite">
+    ${count ? `<div class="invcount">${count}</div>` : ""}
+    <div class="invkind">${esc(e.kind)}${e.honoree ? ` for ${esc(e.honoree)}` : ""}</div>
+    <h2 class="invname">${esc(e.name)}</h2>
+    <div class="invrule" aria-hidden="true"><i></i>${svg(I.balloon, 1.6)}<i></i></div>
+    <div class="invfacts">${when}${where}</div>
+    <div class="invchips">${look}</div>
+  </section>`;
   const stats = `<div class="stats">
-    <a class="stat" href="#guests" style="color:inherit;text-decoration:none"><b>${yes}</b><span>coming</span><div class="meter"><i style="width:${yes / g.length * 100}%;background:var(--sage)"></i><i style="width:${no / g.length * 100}%;background:#D9CDD1"></i></div></a>
-    <a class="stat" href="#checklist" style="color:inherit;text-decoration:none"><b>${done}/${its.length}</b><span>done</span><div class="meter"><i style="width:${pct * 100}%;background:var(--rose)"></i></div></a>
-    <a class="stat" href="#budget" style="color:inherit;text-decoration:none"><b>${money(spent)}</b><span>spent so far</span></a>
+    <a class="stat" href="#guests"><b>${yes}</b><span>coming</span></a>
+    <a class="stat" href="#checklist"><b>${done}/${its.length}</b><span>done</span></a>
+    <a class="stat" href="#budget"><b>${money(spent)}</b><span>spent</span></a>
   </div>`;
   return page(me ? `Hi, ${me}` : "Party Planner", hero + stats + `<div class="cols"><div>` +
     group("Up next", up.length ? up.map(i => itemCell(i, { store: false })).join("") : emptyCell(D ? "Nothing dated is left" : "No date yet", D ? "Everything with a deadline is done." : "Add the party date to see what's due when.")) +

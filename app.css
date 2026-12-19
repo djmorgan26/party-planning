@@ -88,11 +88,6 @@ button.cell:active,.cell.tap:active{background:var(--fill)}
 
 /* Home hero */
 .hero{background:var(--surface);border-radius:20px;padding:20px;display:grid;grid-template-columns:auto 1fr;gap:18px;align-items:center;margin:0 0 26px}
-.ring{width:112px;height:112px;position:relative}
-.ring svg{width:100%;height:100%;transform:rotate(-90deg)}
-.ring .n{position:absolute;inset:0;display:grid;place-content:center;text-align:center}
-.ring b{font:800 36px/1 var(--round);letter-spacing:-.02em}
-.ring span{font-size:12px;color:var(--mute);margin-top:2px}
 .hero .kind{color:var(--rose-ink);font-weight:600;font-size:15px}
 .hero h2{font:800 26px/1.1 var(--round);margin:2px 0 6px;letter-spacing:-.01em}
 .hero p{margin:0;color:var(--mute);font-size:15px}
@@ -103,11 +98,31 @@ button.cell:active,.cell.tap:active{background:var(--fill)}
 .calbtn:active{opacity:.6}
 a.calopt{color:inherit;text-decoration:none}
 a.calopt:active{background:var(--fill)}
-.add-inline{color:var(--rose-ink);font-weight:600;font-size:15px;min-height:32px;text-align:left}
-.stats{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px;margin:0 0 26px}
-.stat{background:var(--surface);border-radius:14px;padding:12px 14px}
-.stat b{display:block;font:800 26px/1.1 var(--round)}
+/* Home: invitation card */
+.invite{position:relative;text-align:center;border-radius:26px;padding:24px 18px 20px;margin:0 0 14px;overflow:hidden;
+  background:radial-gradient(circle at 12% 16%,#F9D3DC 0 4px,transparent 5px),radial-gradient(circle at 87% 11%,var(--butter) 0 5px,transparent 6px),radial-gradient(circle at 93% 64%,#DCE8D6 0 4px,transparent 5px),radial-gradient(circle at 6% 84%,var(--butter) 0 3px,transparent 4px),radial-gradient(120% 90% at 50% 0%,#FDEDF1 0%,var(--surface) 70%);
+  box-shadow:0 10px 30px -18px rgba(184,64,93,.35)}
+.invcount{display:inline-block;background:var(--rose);color:#fff;font-weight:700;font-size:13px;letter-spacing:.02em;padding:6px 12px;border-radius:999px;margin-bottom:14px}
+.invkind{font-size:12px;font-weight:700;letter-spacing:.14em;text-transform:uppercase;color:var(--rose-ink)}
+.invname{font:800 34px/1.05 var(--round);letter-spacing:-.02em;margin:6px 0 10px;overflow-wrap:anywhere}
+.invrule{display:flex;align-items:center;gap:10px;color:var(--rose);margin:0 auto 14px;max-width:220px}
+.invrule i{flex:1;height:1px;background:#F0C9D3}.invrule svg{width:20px;height:20px;flex:none}
+.invfacts{display:grid;gap:8px;text-align:left}
+.invfact{display:flex;align-items:center;gap:8px;background:rgba(255,255,255,.8);border:1px solid #F3DDE3;border-radius:14px;padding:8px 10px 8px 12px;min-height:58px}
+.invfact .main{flex:1;display:flex;align-items:center;gap:12px;text-align:left;min-height:40px}
+.invic{flex:none;width:36px;height:36px;border-radius:10px;background:var(--petal);color:var(--rose-ink);display:grid;place-items:center}.invic svg{width:19px;height:19px}
+.invft{display:grid;gap:1px}.invft b{font-weight:600;font-size:16px}.invft > span{font-size:14px;color:var(--mute)}
+.invft .ph{color:var(--rose-ink);font-weight:600}
+.invchips{display:flex;flex-wrap:wrap;gap:8px;justify-content:center;margin-top:14px}
+.invchip{min-height:34px;max-width:100%;padding:4px 14px;border-radius:999px;background:var(--surface);border:1px solid #F0D5DC;font-size:14px;font-weight:600;overflow-wrap:anywhere}
+.invchip span{color:var(--mute);font-weight:500;margin-right:3px}
+.invchip.add{border-style:dashed;color:var(--rose-ink)}
+.stats{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));background:var(--surface);border-radius:16px;margin:0 0 26px}
+.stat{color:inherit;text-decoration:none;text-align:center;padding:12px 6px}
+.stat + .stat{border-left:.5px solid var(--sep)}
+.stat b{display:block;font:800 22px/1.15 var(--round);overflow-wrap:anywhere}
 .stat span{font-size:13px;color:var(--mute)}
+.add-inline{color:var(--rose-ink);font-weight:600;font-size:15px;min-height:32px;text-align:left}
 .meter{height:6px;border-radius:999px;background:var(--fill);overflow:hidden;margin-top:8px;display:flex}
 .meter i{display:block;height:100%}
 
@@ -185,16 +200,13 @@ a.calopt:active{background:var(--fill)}
   h1.large{font-size:40px}
   .cols{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:0 24px;align-items:start}
   .hero{grid-template-columns:auto 1fr;padding:28px}
-  .ring{width:136px;height:136px}
-  .sheet{left:calc(50% + 124px)}
+  .invite{padding:34px 40px 28px}.invname{font-size:48px}.invfacts{grid-template-columns:1fr 1fr;max-width:680px;margin:0 auto}
+    .sheet{left:calc(50% + 124px)}
   .toast{left:calc(50% + 124px);bottom:32px}
   button.cell:hover,.cell.tap:hover,a.cell:hover{background:var(--fill)}
 }
 
 /* Venue */
-.venue-line{display:grid;text-align:left;gap:1px;padding:2px 0}
-.venue-line b{font-weight:600;font-size:15px}
-.venue-line span{font-size:14px;color:var(--mute)}
 .mapcard{background:var(--surface);border-radius:20px;overflow:hidden;margin:-12px 0 26px}
 .mapimg{display:block;width:100%;background:var(--petal);aspect-ratio:640/260}
 .mapimg img{display:block;width:100%;height:100%;object-fit:cover}
@@ -304,7 +316,7 @@ a.btn,a.navbtn{text-decoration:none}
   .actlayout{grid-template-columns:280px 1fr;align-items:start}
   .oday{position:sticky;top:24px}
 }
-/* theme + dress code */
+/* theme + dress code (guest page) */
 .look{background:var(--surface);border-radius:16px;margin:-12px 0 26px;overflow:hidden}
 .lookrow{display:flex;align-items:center;gap:14px;width:100%;min-height:60px;padding:10px 16px;background:none;text-align:left;color:inherit}
 .lookrow + .lookrow{border-top:.5px solid var(--sep)}
@@ -314,11 +326,6 @@ a.btn,a.navbtn{text-decoration:none}
 .lookrow .t.ph{color:var(--rose-ink);font-size:15px}
 .lookicon{width:34px;height:34px;flex:none;border-radius:10px;display:grid;place-items:center;background:var(--petal);color:var(--rose-ink)}
 .lookicon svg{width:19px;height:19px}
-.lookadd{display:flex;align-items:center;gap:14px;width:100%;margin:-12px 0 26px;padding:14px 16px;border-radius:16px;background:var(--surface);border:1px dashed #E7C9D1;text-align:left;color:inherit}
-.lookadd > svg{width:22px;height:22px;flex:none;color:var(--rose)}
-.lookadd .lt{flex:1;display:flex;flex-direction:column;gap:2px}
-.lookadd b{font-weight:600;font-size:16px}
-.lookadd .lt > span{font-size:14px;color:var(--mute)}
 .dresschips{margin:-12px 16px 22px;flex-wrap:wrap;overflow:visible}
 .dresschips button{background:var(--surface);border:1px solid var(--sep)}
 .dresschips button[aria-pressed=true]{background:var(--rose);border-color:var(--rose);color:#fff}
